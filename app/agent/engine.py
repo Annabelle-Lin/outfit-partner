@@ -7,13 +7,16 @@
     [3] 差异化取 Top3 + 理由生成（模板 + 规则来源）
 """
 import json
+from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import product
 from pathlib import Path
 from typing import Any
 
 from app import config
 from app.agent.garment_profile import (
+    _norm_sub as normalize_sub_category,
     effective_warmth_named,
     fabric_similarity,
     jaccard,
@@ -36,9 +39,27 @@ LOW_TEMP_NEED_BASE = 15.0
 LOW_TEMP_SLOPE = 0.2
 # 暖度档位(1-5) -> 折算度数：薄T恤1 / 衬衫2 / 针织衫4 / 毛衣6 / 羽绒服9
 WARMTH_DEGREES = {1: 1.0, 2: 2.0, 3: 4.0, 4: 6.0, 5: 9.0}
-# 围巾按名字/子品类识别，折算 3℃（关键保暖配饰）
-_SCARF_KEYWORDS = ("围巾", "丝巾", "脖套", "围脖")
+# ------------------------------------------------- 配饰温度分类（2026-11-30 Vivian 拍板）
+# 旧实现把「丝巾」当围巾算 3℃ 保暖，导致「吊带 + 丝巾」在低温天过关。
+# 现按是否真的保暖分两类：保暖型计入 26℃ 折算并受温度约束；装饰型一律不计度数、任何温度可用。
+_WARM_WRAP_KEYWORDS = ("围巾", "脖套", "围脖")
+_WARM_ACC_KEYWORDS = _WARM_WRAP_KEYWORDS + ("手套", "针织帽", "毛线帽", "保暖帽", "耳罩")
+# 丝巾明确归装饰型——保暖效果极弱，算 3℃ 是添乱
+_DECOR_ACC_KEYWORDS = ("丝巾", "项链", "手链", "戒指", "耳环", "腰带", "墨镜", "遮阳帽", "棒球帽")
+_WARM_ACC_DEGREES = {
+    "围巾": 3.0, "围脖": 3.0, "脖套": 2.0,
+    "手套": 1.0, "针织帽": 1.0, "毛线帽": 1.0, "保暖帽": 1.0, "耳罩": 1.0,
+}
+_SCARF_KEYWORDS = _WARM_WRAP_KEYWORDS  # 兼容旧调用名
 _SCARF_DEGREES = 3.0
+
+# ------------------------------------------------- 最低温夏装禁令
+# 2026-11-30 拍板：最低温 ≤15℃ 禁吊带/背心/短裤/凉鞋/短裙，≤10℃ 再禁短袖。
+# 只用代表温度会漏掉早晚温差（实测「代表 22.5℃ / 最低 12℃」穿过全部过滤）。
+_LOW_TEMP_SUMMER_LINE = 15.0
+_LOW_TEMP_SHORT_SLEEVE_LINE = 10.0
+_SUMMER_HEAVY_KEYWORDS = ("吊带", "背心", "短裤", "凉鞋", "短裙", "超短裙")
+_SUMMER_LIGHT_KEYWORDS = ("短袖", "薄裙", "薄衬衫")
 # 洋葱/三明治分层关键词（按「外层→中层→内层」顺序匹配，先长后短）
 _OUTER_KEYWORDS = ("羽绒服", "棉服", "冲锋衣", "毛呢大衣", "呢子大衣", "大衣",
                    "风衣", "夹克", "皮衣", "西装外套")
@@ -135,6 +156,7 @@ def _is_outdoor_shell(item: dict) -> bool:
     return any(kw in text for kw in _OUTDOOR_SHELL_KEYWORDS)
 
 
+@lru_cache(maxsize=512)
 def _formal_int(value: Any) -> int:
     """正式度健壮解析：缺失/异常回落到中性 3，不能当成最低档误杀。"""
     try:
@@ -143,28 +165,62 @@ def _formal_int(value: Any) -> int:
         return 3
 
 
+def _item_text(item: dict) -> str:
+    """名字 + 子品类，语义识别统一入口（category 字段常被标错）。"""
+    return f"{item.get('name') or ''} {item.get('sub_category') or ''}"
+
+
+def _is_warm_accessory(item: dict) -> bool:
+    """是否保暖型配饰。实测有围巾被标成「包包」，所以名字优先于 category。"""
+    text = _item_text(item)
+    return any(kw in text for kw in _WARM_ACC_KEYWORDS)
+
+
 def _is_scarf(item: dict) -> bool:
-    """按名字或子品类识别围巾（实测有围巾被误标成「包包」）。"""
-    text = f"{item.get('name') or ''} {item.get('sub_category') or ''}"
-    return any(kw in text for kw in _SCARF_KEYWORDS)
+    """保暖颈饰（不含丝巾）。旧名保留，语义已收窄。"""
+    text = _item_text(item)
+    return any(kw in text for kw in _WARM_WRAP_KEYWORDS)
+
+
+def _is_decor_accessory(item: dict) -> bool:
+    """装饰型配饰：丝巾/项链/包/腰带等，一律不计保暖度数。"""
+    text = _item_text(item)
+    return any(kw in text for kw in _DECOR_ACC_KEYWORDS)
 
 
 def _counts_for_warmth(item: dict) -> bool:
-    """是否计入 26℃ 保暖总额：上装/外套/连衣裙 + 围巾。"""
-    return normalize_category(item.get("category")) in ("上装", "外套", "连衣裙") or _is_scarf(item)
+    """是否计入 26℃ 保暖总额：上装/外套/连衣裙 + 保暖型配饰。
+
+    丝巾已移出保暖配饰（2026-11-30），不再靠名字里的「巾」混进 3℃。
+    """
+    if normalize_category(item.get("category")) in ("上装", "外套", "连衣裙"):
+        # 标成上装但实际是外套的，仍按衣物计入（外层也算保暖层）
+        return True
+    return _is_warm_accessory(item)
 
 
 def _item_degrees(item: dict) -> float:
-    """单品折算度数。围巾固定 3℃；其余按暖度档位映射。"""
-    if _is_scarf(item):
-        return _SCARF_DEGREES
+    """单品折算度数：保暖型配饰按类型给的固定度数；其余按暖度档位映射。"""
+    if _is_warm_accessory(item):
+        text = _item_text(item)
+        return max((v for kw, v in _WARM_ACC_DEGREES.items() if kw in text), default=0.0)
     warmth = effective_warmth_named(item)
     return WARMTH_DEGREES.get(int(warmth), 4.0)
 
 
+def _summer_heavy(item: dict) -> bool:
+    """最低温 ≤15℃ 就不该出现的夏装（吊带/背心/短裤/凉鞋/短裙）。"""
+    return any(kw in _item_text(item) for kw in _SUMMER_HEAVY_KEYWORDS)
+
+
+def _summer_light(item: dict) -> bool:
+    """最低温 ≤10℃ 再禁的夏装（短袖/薄裙）。"""
+    return any(kw in _item_text(item) for kw in _SUMMER_LIGHT_KEYWORDS)
+
+
 def _layer_of(item: dict) -> str | None:
     """洋葱/三明治分层：outer 防风 / middle 保暖 / inner 贴身透气。"""
-    text = f"{item.get('name') or ''} {item.get('sub_category') or ''}"
+    text = _item_text(item)
     if any(kw in text for kw in _OUTER_KEYWORDS):
         return "outer"
     if any(kw in text for kw in _MIDDLE_KEYWORDS):
@@ -172,6 +228,33 @@ def _layer_of(item: dict) -> str | None:
     if any(kw in text for kw in _INNER_KEYWORDS):
         return "inner"
     return None
+
+
+def _has_outer_layer(items: list[dict]) -> bool:
+    """语义识别外层：category=外套，或名字命中外套关键词（含被标成「上装」的外套）。"""
+    return any(
+        normalize_category(it.get("category")) == "外套" or _layer_of(it) == "outer"
+        for it in items
+    )
+
+
+def _has_inner_layer(items: list[dict]) -> bool:
+    """语义识别内搭：非外层的上装 / 连衣裙 / 套装 / 连体衣。
+
+    连体衣、套装自带内搭，不会被 F020 误杀（外部评审提的误杀场景）。
+    被标成「上装」但名字是外套的单品不算内搭。
+    """
+    for it in items:
+        text = _item_text(it)
+        cat = normalize_category(it.get("category"))
+        if cat in ("连衣裙", "套装") or "连体" in text:
+            return True
+        if cat == "上装" and _layer_of(it) != "outer":
+            return True
+        # 名字明确是打底/针织/衬衫，即使 category 标错也算内搭
+        if _layer_of(it) in ("inner", "middle"):
+            return True
+    return False
 
 
 def _cat_rank(value: Any) -> int:
@@ -187,6 +270,102 @@ def _pref_int(value: Any) -> int:
     except (TypeError, ValueError):
         return 5
     return v
+
+
+def _summer_warm_clash(items: list[dict]) -> bool:
+    """夏装主体 + 保暖型配饰 = 季节错配（丝巾属装饰型，不参与）。"""
+    return (any(_summer_heavy(it) or _summer_light(it) for it in items)
+            and any(_is_warm_accessory(it) for it in items))
+
+
+# ---------------------------------------------------------------- 单品属性快照
+# 2026-12-02 精确等价加速：_reject_reason 在 41 万组合上重复调用
+# normalize_category / minimal_category_key / _item_degrees / _item_text 等纯函数。
+# 这些结果只依赖单品自身，76 件衣橱只需算 76 次，其余全部查表。
+# 约束：快照字段必须与下方规则逐个对应，任何判据改动都要同步两处；
+# 等价性由 scripts/test_recommend_equivalence.py 锁定。
+_F004_ACTIVITY_BAD = ("牛仔", "针织", "开衫", "毛衣", "大衣", "风衣", "百褶",
+                      "西装", "乐福", "皮鞋", "靴", "凉鞋", "拖鞋", "腰带")
+_F004_SPORT_SUBS = {"运动裤", "运动鞋", "背心", "T恤", "卫衣", "短裤", "打底裤", "帆布鞋"}
+_F003_FORBID_SUBS = {"运动裤", "拖鞋", "背心", "短裤", "卫衣"}
+_F004_FORBID_SUBS = {"皮鞋", "西装外套", "衬衫", "乐福鞋", "靴子", "凉鞋", "拖鞋",
+                     "百褶裙", "半身裙", "西裤", "牛仔夹克", "皮衣", "针织开衫",
+                     "针织衫", "毛衣", "大衣", "风衣", "腰带", "西装套装"}
+_F015B_HAT_SUBS = {"帽子", "毛线帽", "针织帽", "棒球帽", "遮阳帽"}
+_F001_FORBID_SUBS = {"短裤", "短袖", "吊带", "背心", "凉鞋"}
+_F002_FORBID_SUBS = {"羽绒服", "棉服", "大衣", "厚毛衣"}
+_F021_HEAVY_SUBS = {"大衣", "棉服", "羽绒服", "冲锋衣", "厚毛衣"}
+_F013_WET_SUBS = {"凉鞋", "拖鞋"}
+
+
+@dataclass(frozen=True)
+class _ItemFacts:
+    """单品派生属性快照。字段与 _reject_reason 的每条规则一一对应。"""
+    item_id: str
+    name: str
+    category: object          # 原始 category（F005 按原始值判「配饰」）
+    cat: str                  # 归一品类
+    sub: object               # 原始 sub_category（可能为 None）
+    min_cat: str              # 最小品类键（F022）
+    color: str                # 原始色值（空串表示缺失）
+    formality: int
+    degrees: float
+    counts_warmth: bool
+    summer_heavy: bool
+    summer_light: bool
+    warm_accessory: bool
+    is_outer: bool
+    is_inner: bool
+    delicate: bool
+    outdoor_shell: bool
+    strong_casual: bool
+    formal_anchor: bool
+    activity_bad: bool        # F004 名字兜底
+    hat_name: bool            # F015b 名字兜底
+    item: dict                # 原对象：打分/理由仍需完整字段
+
+
+def _build_item_facts(item: dict) -> _ItemFacts:
+    """对单品做一次派生属性计算。判据逐条复用既有纯函数，保证等价。"""
+    name = str(item.get("name") or "")
+    cat = normalize_category(item.get("category"))
+    sub = item.get("sub_category")
+    layer = _layer_of(item)
+    formality = _formal_int(item.get("formality_level"))
+    is_outer = cat == "外套" or layer == "outer"
+    # 与 _has_inner_layer 的单品判定完全一致
+    if cat in ("连衣裙", "套装") or "连体" in _item_text(item):
+        is_inner = True
+    elif cat == "上装" and layer != "outer":
+        is_inner = True
+    elif layer in ("inner", "middle"):
+        is_inner = True
+    else:
+        is_inner = False
+    return _ItemFacts(
+        item_id=item["item_id"],
+        name=name,
+        category=item.get("category"),
+        cat=cat,
+        sub=sub,
+        min_cat=minimal_category_key(item),
+        color=item.get("color", "") or "",
+        formality=formality,
+        degrees=_item_degrees(item),
+        counts_warmth=_counts_for_warmth(item),
+        summer_heavy=_summer_heavy(item),
+        summer_light=_summer_light(item),
+        warm_accessory=_is_warm_accessory(item),
+        is_outer=is_outer,
+        is_inner=is_inner,
+        delicate=_is_delicate(item),
+        outdoor_shell=_is_outdoor_shell(item),
+        strong_casual=sub in _STRONG_CASUAL_SUBS,
+        formal_anchor=formality >= 4 and cat in _FORMAL_ANCHOR_CATS,
+        activity_bad=any(kw in name for kw in _F004_ACTIVITY_BAD),
+        hat_name="帽" in name,
+        item=item,
+    )
 
 
 class RuleLoadError(Exception):
@@ -254,6 +433,10 @@ class RecommendContext:
     # None 表示没有拿到实时天气：此时不做天气硬过滤，也不给天气分，
     # 避免用一个编造的 22℃ 去误导穿搭。
     weather_temp: float | None = None
+    # 2026-11-30：最低/最高温独立参与判定。低温夏装禁令、保暖配饰互斥
+    # 都以 weather_temp_min 为准；缺失时回落到 weather_temp（保守，不猜高温）。
+    weather_temp_min: float | None = None
+    weather_temp_max: float | None = None
     weather_rain: str | None = None
     # 降雨概率（0-100）；None 表示未知。比「rain」文案更可靠
     weather_rain_prob: float | None = None
@@ -265,6 +448,8 @@ class RecommendContext:
     # 动态画像有效权重表 {"color": {"蓝": 2.4, ...}, ...}（utils.effective_profile）。
     # 有值时 S003 走真·逐值匹配；缺省时回落到旧五维标量口径，兼容老调用方。
     user_profile: dict | None = None
+    # feedback / cold_start / none，用于解释画像是否来自真实反馈。
+    profile_source: str = "none"
     # 被用户否定过的搭配核心签名（上装+下装/连衣裙的 item_id 组合）。
     # 「这些都不喜欢」时记录，之后整组排除，换鞋/配饰也一样不再推。
     rejected_cores: list | None = None
@@ -289,6 +474,22 @@ def outfit_core_signature(outfit: dict) -> str:
     return "_".join(sorted(ids))
 
 
+def minimal_category_key(item: dict) -> str:
+    """单品的最小品类键：sub_category 经 clothing_meta 别名归一。
+
+    2026-12-01 Vivian 拍板：一套穿搭里同一最小品类最多一件
+    （已有「黑色链条单肩包」就不能再「加个配饰」加到「黑色托特包」）。
+    「托特包/斜挎包/链条包」在数据里都归一为 sub_category「包包」，
+    别名表再兜底「阔腿裤→长裤」「短袖→T恤」等脏值。
+    """
+    return normalize_sub_category(item.get("sub_category"))
+
+
+def minimal_category_keys(items: list[dict]) -> list[str]:
+    """非空最小品类键列表；缺子品类的历史数据不参与唯一性判定。"""
+    return [k for k in (minimal_category_key(it) for it in items) if k]
+
+
 @dataclass
 class RecommendEngine:
     """推荐主流程。"""
@@ -302,11 +503,28 @@ class RecommendEngine:
         ctx.temp_pref = ctx.temp_pref or {}
         ctx.long_term_prefs = ctx.long_term_prefs or {}
 
-        # 1. 枚举所有合法组合
-        outfits = self._enumerate(items)
-
-        # 2. 硬过滤
-        outfits = [o for o in outfits if self._hard_filter(o, ctx)]
+        # 1 + 2. 惰性枚举 + 流式硬过滤。
+        # 旧实现先物化 41 万个完整 outfit 字典再逐个过滤；改为生成器逐组产出，
+        # 只用轻量 facts 元组判定，通过后才构造完整字典。拒绝原因统计口径不变。
+        rejected_by_rule: Counter[str] = Counter()
+        kept: list[dict] = []
+        rescued: list[dict] = []
+        for facts in self._iter_combos(items):
+            why = self._reject_reason_from_facts(facts, ctx)
+            if why is None:
+                kept.append(self._combo_from_facts(facts))
+                continue
+            rejected_by_rule[why] += 1
+            # F019 降级替换：不整组淘汰。摘掉保暖型配饰后若整套合规，
+            # 保留主体搭配——用户衣柜里只有夏装 + 一条围巾时不至于全军覆没。
+            if why == "F019":
+                trimmed = self._trim_warm_accessories_facts(facts)
+                if trimmed is not None and self._reject_reason(trimmed, ctx) is None:
+                    rescued.append(trimmed)
+        outfits = kept + rescued
+        if not outfits:
+            # 兜底提示：按拒绝原因给出可执行的诊断，绝不只说「没有满足约束的搭配」
+            return {"outfits": [], "reason": self._diagnose_empty(ctx, rejected_by_rule)}
 
         # 3. 排除已展示（用 items 的 id 集合做指纹）
         shown_fingerprints = set(ctx.shown_outfit_ids)
@@ -320,7 +538,11 @@ class RecommendEngine:
             outfits = [o for o in outfits if outfit_core_signature(o) not in rejected]
 
         if not outfits:
-            return {"outfits": [], "reason": "没有满足当前约束的搭配，建议放宽条件（如减少排除色、换场合）。"}
+            return {
+                "outfits": [],
+                "reason": ("符合今天天气的搭配都看过了（或和你说过不喜欢的组合很像）。"
+                           "可以换个场合/偏好再试，或者往衣橱补几件新单品。"),
+            }
 
         # 4. 打分
         for o in outfits:
@@ -341,12 +563,31 @@ class RecommendEngine:
 
         return {"outfits": [self._to_response(o) for o in top3]}
 
-    def _enumerate(self, items: list[dict]) -> list[dict]:
-        """枚举搭配组合：上装+下装+鞋 / 连衣裙+鞋，可选外套/配饰。"""
-        by_cat: dict[str, list[dict]] = {}
+    @staticmethod
+    def _combo_from_facts(facts: tuple[_ItemFacts, ...]) -> dict:
+        """把一组单品快照还原成完整 outfit 字典（结构与旧 _enumerate 一致）。"""
+        combo = [f.item for f in facts]
+        ids = sorted([it["item_id"] for it in combo])
+        return {
+            "items": combo,
+            "fingerprint": "_".join(ids),
+            "categories": {f.cat for f in facts},
+            "sub_categories": {f.sub for f in facts},
+            "colors": [f.color for f in facts if f.color],
+            "_facts": facts,
+        }
+
+    def _iter_combos(self, items: list[dict]):
+        """惰性枚举搭配组合：上装+下装+鞋 / 连衣裙+鞋，可选外套/配饰。
+
+        产物是 _ItemFacts 元组（轻量、可哈希判据已预算好），只在通过硬过滤后
+        才由 _combo_from_facts 构造完整字典。枚举顺序与旧 _enumerate 完全一致。
+        """
+        by_cat: dict[str, list[_ItemFacts]] = {}
         for it in items:
+            f = _build_item_facts(it)
             # 品类归一：前端展示用「上衣/连衣装/套装」，引擎内部按「上装/连衣裙」枚举
-            by_cat.setdefault(normalize_category(it.get("category")), []).append(it)
+            by_cat.setdefault(f.cat, []).append(f)
 
         tops = by_cat.get("上装", [])
         bottoms = by_cat.get("下装", [])
@@ -356,92 +597,119 @@ class RecommendEngine:
         accessories = by_cat.get("配饰", [])
         suits = by_cat.get("套装", [])
 
-        combos = []
         # 方案 A：上装 + 下装 + 鞋
         for t, b, s in product(tops, bottoms, shoes):
-            core = [t, b, s]
-            combos.append(core)
+            core = (t, b, s)
+            yield core
             for o in outerwears:
-                combos.append([o] + core)
+                yield (o,) + core
             for a in accessories:
-                combos.append(core + [a])
+                yield core + (a,)
             for o in outerwears:
                 for a in accessories:
-                    combos.append([o] + core + [a])
+                    yield (o,) + core + (a,)
 
         # 方案 B：连衣裙 + 鞋（外套与配饰可同时叠加，与方案 A 对齐）
         for d, s in product(dresses, shoes):
-            core = [d, s]
-            combos.append(core)
+            core = (d, s)
+            yield core
             for o in outerwears:
-                combos.append([o] + core)
+                yield (o,) + core
             for a in accessories:
-                combos.append(core + [a])
+                yield core + (a,)
             for o in outerwears:
                 for a in accessories:
-                    combos.append([o] + core + [a])
+                    yield (o,) + core + (a,)
 
         # 方案 C：套装 + 鞋（套装自带上下装，不再叠外套；配饰可选）
         for su, s in product(suits, shoes):
-            core = [su, s]
-            combos.append(core)
+            core = (su, s)
+            yield core
             for a in accessories:
-                combos.append(core + [a])
+                yield core + (a,)
 
-        results = []
-        for combo in combos:
-            ids = sorted([it["item_id"] for it in combo])
-            fp = "_".join(ids)
-            results.append({
-                "items": combo,
-                "fingerprint": fp,
-                "categories": {normalize_category(it["category"]) for it in combo},
-                "sub_categories": {it["sub_category"] for it in combo},
-                "colors": [it.get("color", "") for it in combo if it.get("color")],
-            })
-        return results
+    def _enumerate(self, items: list[dict]) -> list[dict]:
+        """枚举全部搭配组合（保留旧接口：购前评估与测试直接调用）。
+
+        用惰性生成器重写以避免中间列表，返回结构与加速前逐字段一致；
+        _facts 仅供内部快速过滤使用，不影响外部消费的字段。
+        """
+        facts = list(self._iter_combos(items))
+        return [self._combo_from_facts(f) for f in facts]
 
     def _hard_filter(self, outfit: dict, ctx: RecommendContext) -> bool:
-        """执行 15 条硬过滤规则（F001-F015）。"""
+        """兼容旧调用方（购前评估 / 测试）的 bool 接口。"""
+        return self._reject_reason(outfit, ctx) is None
+
+    def _reject_reason_original(self, outfit: dict, ctx: RecommendContext) -> str | None:
+        """原始逐项硬过滤（权威基线）：直接对 item dict 逐条判定。
+
+        保留原因码是为了空结果时能给出具体诊断（「缺内搭」/「全是夏装」），
+        而不是一句「没有满足条件的搭配，建议放宽条件」。
+        外部调用方（_trial_outfit / 购前评估 / 测试）与等价性基线均走本函数；
+        recommend 主链路走 _reject_reason_from_facts，两者必须产出同一原因码。
+        """
         items = outfit["items"]
         weather_known = ctx.weather_temp is not None
         temp = ctx.weather_temp if weather_known else 22.0
+        # 最低温优先用独立字段；老会话没有该字段时回落到代表温度（保守，不猜高温）
+        t_min = getattr(ctx, "weather_temp_min", None)
+        if t_min is None and weather_known:
+            t_min = temp
+        t_max = getattr(ctx, "weather_temp_max", None)
         occasion = ctx.occasion or ""
         constraints = ctx.constraints or {}
 
-        # F001 低温禁短装
-        if weather_known and temp <= 5:
-            forbid = {"短裤", "短袖", "吊带", "背心", "凉鞋"}
-            if outfit["sub_categories"] & forbid:
-                return False
-
-        # F002 高温禁厚装
-        if weather_known and temp >= 28:
-            forbid = {"羽绒服", "棉服", "大衣", "厚毛衣"}
-            if outfit["sub_categories"] & forbid:
-                return False
-
+        # ---------- 与天气无关的硬规则 ----------
         # F003 正式场合禁休闲
         if occasion in ("面试", "正式"):
             forbid = {"运动裤", "拖鞋", "背心", "短裤", "卫衣"}
             if outfit["sub_categories"] & forbid:
-                return False
+                return "F003"
 
-        # F004 运动场合禁正装
+        # F004 运动场合：只留真正能动的单品。
+        # 旧黑名单只有皮鞋/西装外套/衬衫，实测「牛仔夹克+凉鞋」「针织开衫」
+        # 「百褶裙+乐福鞋」都能混进来。按语义补三类：非运动鞋履、正装/外套、
+        # 不适合活动的下装与配饰。运动鞋/帆布鞋/板鞋可动，保留。
         if occasion == "运动":
-            forbid = {"皮鞋", "西装外套", "衬衫"}
+            forbid = {"皮鞋", "西装外套", "衬衫", "乐福鞋", "靴子", "凉鞋", "拖鞋",
+                      "百褶裙", "半身裙", "西裤", "牛仔夹克", "皮衣", "针织开衫",
+                      "针织衫", "毛衣", "大衣", "风衣", "腰带", "西装套装"}
             if outfit["sub_categories"] & forbid:
-                return False
+                return "F004"
+            # 名字兜底：子品类标错时（如「运动休闲鞋」被标成别的）按名字再拦一次
+            activity_bad = ("牛仔", "针织", "开衫", "毛衣", "大衣", "风衣", "百褶",
+                            "西装", "乐福", "皮鞋", "靴", "凉鞋", "拖鞋", "腰带")
+            if any(any(k in str(it.get("name") or "") for k in activity_bad) for it in items):
+                return "F004"
+            # 至少有一件明确运动单品（运动裤/运动鞋/背心/T恤/卫衣），否则是日常装冒充运动
+            sport_subs = {"运动裤", "运动鞋", "背心", "T恤", "卫衣", "短裤", "打底裤", "帆布鞋"}
+            if not (outfit["sub_categories"] & sport_subs):
+                return "F004"
 
-        # F015 正式场合正式度下限：≤1 是运动/居家档，不该进面试或正式场合。
-        # 比 F003 的子品类黑名单更通用——没列进黑名单的低正式度单品也能拦住。
-        if occasion in ("面试", "正式") and any(_formal_int(it.get("formality_level")) <= 1 for it in items):
-            return False
+        # F015 正式场合正式度下限：2026-11-30 从 ≤1 收紧到 ≤2。
+        # 旧阈值放行「白T(2)+牛仔夹克(2)+帆布鞋(2)」进面试；实测这类
+        # 全低正式度组合不该出现在面试/正式场合。
+        if occasion in ("面试", "正式") and any(_formal_int(it.get("formality_level")) <= 2 for it in items):
+            return "F015"
+        # F015b 正式场合禁帽子（毛线帽/棒球帽/遮阳帽都属于休闲配饰）
+        if occasion in ("面试", "正式"):
+            hat_subs = {"帽子", "毛线帽", "针织帽", "棒球帽", "遮阳帽"}
+            if outfit["sub_categories"] & hat_subs:
+                return "F015"
+            if any(any(k in str(it.get("name") or "") for k in ("帽",)) for it in items):
+                return "F015"
 
         # F005 三色原则（配饰不算）
         main_colors = [it.get("color", "") for it in items if it.get("category") != "配饰" and it.get("color")]
         if len(set(main_colors)) > 3:
-            return False
+            return "F005"
+
+        # F020 外套必须有内搭（2026-11-30 Vivian 拍板）。
+        # 放在 F006 之前：外套+下装+鞋这种「没内搭」的情况要给出具体诊断，
+        # 而不是被笼统归为「品类不完整」。语义识别，连体衣/套装自带内搭不误杀。
+        if _has_outer_layer(items) and not _has_inner_layer(items):
+            return "F020"
 
         # F006 品类完整性
         cats = outfit["categories"]
@@ -449,27 +717,32 @@ class RecommendEngine:
         has_dress = {"连衣裙", "鞋"}.issubset(cats)
         has_suit = {"套装", "鞋"}.issubset(cats)
         if not (has_top_bottom or has_dress or has_suit):
-            return False
+            return "F006"
 
         # F007 同单品不重复
         ids = [it["item_id"] for it in items]
         if len(ids) != len(set(ids)):
-            return False
+            return "F007"
+
+        # F022 同一最小品类最多一件（2026-12-01 Vivian 拍板）。
+        # F007 只挡同一个 item_id，挡不住「链条单肩包 + 托特包」两只不同的包。
+        # 用归一后的 sub_category 判，避免「阔腿裤/长裤」这类别名绕过。
+        min_cats = minimal_category_keys(items)
+        if len(min_cats) != len(set(min_cats)):
+            return "F022"
 
         # F008 用户排除色
         exclude_colors = set(constraints.get("exclude_colors", []))
         if exclude_colors and set(outfit["colors"]) & exclude_colors:
-            return False
+            return "F008"
 
         # F014 面料冲突：精致轻薄内搭 + 户外硬壳外套，材质语言互斥。
-        # 只看上装/连衣裙内层；围巾/包等配饰不参与判定。
         inner = [it for it in items if normalize_category(it.get("category")) in ("上装", "连衣裙")]
         outer = [it for it in items if normalize_category(it.get("category")) == "外套"]
         if any(_is_delicate(it) for it in inner) and any(_is_outdoor_shell(it) for it in outer):
-            return False
+            return "F014"
 
         # F016 场合语境冲突：正式单品 + 强休闲单品整组淘汰。
-        # 西裤(FL4) + 拖鞋/卫衣(FL1) 属于语境互斥；打分扣 3 分仍可能入选，所以必须硬拦。
         has_formal_anchor = any(
             _formal_int(it.get("formality_level")) >= 4
             and normalize_category(it.get("category")) in _FORMAL_ANCHOR_CATS
@@ -479,41 +752,311 @@ class RecommendEngine:
             (it.get("sub_category") or "") in _STRONG_CASUAL_SUBS for it in items
         )
         if has_formal_anchor and has_strong_casual:
-            return False
+            return "F016"
 
-        # 天气未知时不执行任何天气相关过滤
+        # ---------- 天气相关硬规则 ----------
+        # 天气未知时不跑保暖类规则；但季节冲突（F019）与温度无关，仍要判。
         if not weather_known:
-            return True
+            return "F019" if _summer_warm_clash(items) else None
+
+        # F017 最低温禁夏装（替代旧 F001 的「代表温度 ≤5℃」口径）。
+        # 最低温 ≤15℃ 禁吊带/背心/短裤/凉鞋/短裙；≤10℃ 再禁短袖/薄裙。
+        if t_min is not None:
+            if t_min <= _LOW_TEMP_SUMMER_LINE and any(_summer_heavy(it) for it in items):
+                return "F017"
+            if t_min <= _LOW_TEMP_SHORT_SLEEVE_LINE and any(_summer_light(it) for it in items):
+                return "F017"
+
+        # F018 保暖型配饰受温度约束：最低温 ≥20℃ 时围巾/手套/针织帽不合时宜。
+        # 用最低温而非代表温度：最低 12℃ / 最高 23℃ 的早晚，围巾仍然合理。
+        if t_min is not None and t_min >= 20.0 and any(_is_warm_accessory(it) for it in items):
+            return "F018"
+
+        # F001 极寒兜底（保留旧子品类黑名单，用最低温判定）
+        if t_min is not None and t_min <= 5:
+            forbid = {"短裤", "短袖", "吊带", "背心", "凉鞋"}
+            if outfit["sub_categories"] & forbid:
+                return "F001"
+
+        # F002 高温禁厚装：优先用最高温，避免白天升温仍推大衣
+        hi = t_max if t_max is not None else temp
+        if hi >= 28:
+            forbid = {"羽绒服", "棉服", "大衣", "厚毛衣"}
+            if outfit["sub_categories"] & forbid:
+                return "F002"
 
         wear = [it for it in items if _counts_for_warmth(it)]
         degrees = sum(_item_degrees(it) for it in wear)
         need = self._warmth_need(temp)
 
-        # F009 保暖总额上限：26℃ 穿衣法要求「气温 + 衣物度数 ≈ 26℃」，
-        # 超出 4℃ 属于明显穿多（19.4℃ 穿羽绒服 9℃ 会超出一倍），直接淘汰。
-        if degrees > need + 4.0:
-            return False
-        # F010 保暖总额下限：低于需求 5℃ 属于明显穿少，冬天不该出现。
+        # F009 保暖总额上限：2026-11-30 收紧到 +2.5℃。
+        # 旧 +4℃ 容差下 17.5℃（需求 8.5）穿大衣 4 件折算 10℃ 仍能入选，
+        # 实测「短袖+长大衣」「20℃冲锋衣+拖鞋」都漏了过来。
+        if degrees > need + 2.5:
+            return "F009"
+
+        # F021 温和天气禁厚重外套：代表温度 >15℃ 时，大衣/棉服/羽绒服/冲锋衣
+        # 属于明显穿多（这些是冬季 5-12℃ 的主力），即便 26℃ 折算未超标也淘汰。
+        # 只看外套品类，风衣/夹克/针织开衫等过渡款保留。
+        if temp > 15.0:
+            heavy_outer = {"大衣", "棉服", "羽绒服", "冲锋衣", "厚毛衣"}
+            if outfit["sub_categories"] & heavy_outer:
+                return "F021"
+        # F010 保暖总额下限：低于需求 5℃ 属于明显穿少
         if degrees < need - 5.0:
-            return False
+            return "F010"
 
-        # F011 高温清凉夏装：>26℃ 时上身只能用薄款（折算 ≤2℃），
-        # 任何针织衫/毛衣/大衣/羽绒服都不合规。
+        # F011 高温清凉夏装：>26℃ 时上身只能用薄款（折算 ≤2℃）
         if temp > COMFORT_TEMP and any(_item_degrees(it) > 2.0 for it in wear):
-            return False
+            return "F011"
 
-        # F012 单品级极端错配：单件折算度数超过总需求 +2 时，
-        # 说明这一件本身就是过厚主力（如 19℃ 的羽绒服 9℃ vs 需求 6.6℃）。
+        # F012 单品级极端错配：单件折算度数超过总需求 +2
         if any(_item_degrees(it) > need + 2.0 for it in wear):
-            return False
+            return "F012"
 
         # F013 雨天禁凉鞋/拖鞋：湿滑且不合场合
         if self._is_rainy(ctx):
             wet_forbid = {"凉鞋", "拖鞋"}
             if outfit["sub_categories"] & wet_forbid:
-                return False
+                return "F013"
 
-        return True
+        # F019 放在温度规则之后：最低温 12℃ 的「吊带+围巾」优先报 F017（温度错配），
+        # 不能先报 F019 而被降级替换救回一件本就不该出现的吊带。
+        # 只记原因；是否降级由 recommend 决定（摘掉保暖配饰后整套重验）。
+        if _summer_warm_clash(items):
+            return "F019"
+
+        return None
+
+    # ------------------------------------------ 精确等价加速入口（2026-12-02）
+    def _reject_reason(self, outfit: dict, ctx: RecommendContext) -> str | None:
+        """统一硬过滤入口：有 _facts 快照走 O(1) 判定，否则走原始逐项判定。
+
+        _facts 只在 recommend 主链路的组合上挂载；外部调用（_trial_outfit /
+        购前评估 / 规则测试）没有快照，自动落到 _reject_reason_original，
+        行为与加速前完全一致。两条路径的原因码由等价性测试锁定一致。
+        """
+        facts = outfit.get("_facts")
+        if facts is not None:
+            return self._reject_reason_from_facts(facts, ctx)
+        return self._reject_reason_original(outfit, ctx)
+
+    def _reject_reason_from_facts(self, facts: tuple[_ItemFacts, ...],
+                                  ctx: RecommendContext) -> str | None:
+        """基于单品快照的硬过滤。逐条镜像 _reject_reason_original 的顺序与原因码。
+
+        单品级判据（品类/暖度/面料/季节/正式度等）已在 _build_item_facts 里
+        算好，这里只做集合求交与 sum，不再对每个组合重复归一化。
+        """
+        weather_known = ctx.weather_temp is not None
+        temp = ctx.weather_temp if weather_known else 22.0
+        t_min = getattr(ctx, "weather_temp_min", None)
+        if t_min is None and weather_known:
+            t_min = temp
+        t_max = getattr(ctx, "weather_temp_max", None)
+        occasion = ctx.occasion or ""
+        constraints = ctx.constraints or {}
+
+        subs = {f.sub for f in facts}
+        cats = {f.cat for f in facts}
+        colors = [f.color for f in facts if f.color]
+
+        # F003（镜像原文）
+        if occasion in ("面试", "正式") and subs & _F003_FORBID_SUBS:
+            return "F003"
+
+        # F004
+        if occasion == "运动":
+            if subs & _F004_FORBID_SUBS:
+                return "F004"
+            if any(f.activity_bad for f in facts):
+                return "F004"
+            if not (subs & _F004_SPORT_SUBS):
+                return "F004"
+
+        # F015 / F015b
+        if occasion in ("面试", "正式"):
+            if any(f.formality <= 2 for f in facts):
+                return "F015"
+            if subs & _F015B_HAT_SUBS or any(f.hat_name for f in facts):
+                return "F015"
+
+        # F005 三色原则：按原始 category 判「配饰」（与原文一致）
+        main_colors = [f.color for f in facts if f.category != "配饰" and f.color]
+        if len(set(main_colors)) > 3:
+            return "F005"
+
+        # F020 外套必须有内搭
+        if any(f.is_outer for f in facts) and not any(f.is_inner for f in facts):
+            return "F020"
+
+        # F006 品类完整性
+        if not ({"上装", "下装", "鞋"}.issubset(cats)
+                or {"连衣裙", "鞋"}.issubset(cats)
+                or {"套装", "鞋"}.issubset(cats)):
+            return "F006"
+
+        # F007 同单品不重复
+        ids = [f.item_id for f in facts]
+        if len(ids) != len(set(ids)):
+            return "F007"
+
+        # F022 同一最小品类最多一件（空键不参与，与 minimal_category_keys 一致）
+        min_cats = [f.min_cat for f in facts if f.min_cat]
+        if len(min_cats) != len(set(min_cats)):
+            return "F022"
+
+        # F008 用户排除色
+        exclude_colors = set(constraints.get("exclude_colors", []))
+        if exclude_colors and set(colors) & exclude_colors:
+            return "F008"
+
+        # F014 精致内搭 + 户外硬壳
+        if (any(f.delicate for f in facts if f.cat in ("上装", "连衣裙"))
+                and any(f.outdoor_shell for f in facts if f.cat == "外套")):
+            return "F014"
+
+        # F016 正式单品 + 强休闲单品
+        if any(f.formal_anchor for f in facts) and any(f.strong_casual for f in facts):
+            return "F016"
+
+        # 天气未知：只判季节冲突
+        if not weather_known:
+            summer_clash = (any(f.summer_heavy or f.summer_light for f in facts)
+                            and any(f.warm_accessory for f in facts))
+            return "F019" if summer_clash else None
+
+        # F017 最低温禁夏装
+        if t_min is not None:
+            if t_min <= _LOW_TEMP_SUMMER_LINE and any(f.summer_heavy for f in facts):
+                return "F017"
+            if t_min <= _LOW_TEMP_SHORT_SLEEVE_LINE and any(f.summer_light for f in facts):
+                return "F017"
+
+        # F018 保暖型配饰受温度约束
+        if t_min is not None and t_min >= 20.0 and any(f.warm_accessory for f in facts):
+            return "F018"
+
+        # F001 极寒兜底
+        if t_min is not None and t_min <= 5 and subs & _F001_FORBID_SUBS:
+            return "F001"
+
+        # F002 高温禁厚装
+        hi = t_max if t_max is not None else temp
+        if hi >= 28 and subs & _F002_FORBID_SUBS:
+            return "F002"
+
+        wear = [f for f in facts if f.counts_warmth]
+        degrees = sum(f.degrees for f in wear)
+        need = self._warmth_need(temp)
+
+        # F009 保暖总额上限
+        if degrees > need + 2.5:
+            return "F009"
+        # F021 温和天气禁厚重外套
+        if temp > 15.0 and subs & _F021_HEAVY_SUBS:
+            return "F021"
+        # F010 保暖总额下限
+        if degrees < need - 5.0:
+            return "F010"
+        # F011 高温清凉夏装
+        if temp > COMFORT_TEMP and any(f.degrees > 2.0 for f in wear):
+            return "F011"
+        # F012 单品级极端错配
+        if any(f.degrees > need + 2.0 for f in wear):
+            return "F012"
+        # F013 雨天禁凉鞋/拖鞋
+        if self._is_rainy(ctx) and subs & _F013_WET_SUBS:
+            return "F013"
+        # F019 季节错配（F019 降级由 recommend 决定）
+        if (any(f.summer_heavy or f.summer_light for f in facts)
+                and any(f.warm_accessory for f in facts)):
+            return "F019"
+
+        return None
+
+    @staticmethod
+    def _trim_warm_accessories(outfit: dict) -> dict | None:
+        """F019 降级替换：只摘保暖型配饰，主体搭配原样保留。
+
+        丝巾是装饰型，不会被摘掉；被摘的件名记进 degraded_note，理由里如实说明。
+        """
+        dropped = [it for it in outfit["items"] if _is_warm_accessory(it)]
+        if not dropped:
+            return None
+        kept = [it for it in outfit["items"] if not _is_warm_accessory(it)]
+        ids = sorted(str(it["item_id"]) for it in kept)
+        return {
+            "items": kept,
+            "fingerprint": "trim_" + "_".join(ids),
+            "categories": {normalize_category(it["category"]) for it in kept},
+            "sub_categories": {it.get("sub_category") for it in kept},
+            "colors": [it.get("color", "") for it in kept if it.get("color")],
+            "degraded_note": "已去掉不合季节的保暖配饰：" + "、".join(
+                str(it.get("name") or it.get("sub_category") or "配饰") for it in dropped
+            ),
+        }
+
+    @staticmethod
+    def _trim_warm_accessories_facts(facts: tuple[_ItemFacts, ...]) -> dict | None:
+        """F019 降级的 facts 版：摘掉保暖型配饰，保留完整字段供理由生成。
+
+        与原 _trim_warm_accessories 的差别：保留 _facts（重验时走快速路径）。
+        fingerprint 用与原版相同的口径（trim_ + 排序 id）。
+        """
+        dropped = [f for f in facts if f.warm_accessory]
+        if not dropped:
+            return None
+        kept_facts = tuple(f for f in facts if not f.warm_accessory)
+        outfit = RecommendEngine._combo_from_facts(kept_facts)
+        outfit["fingerprint"] = "trim_" + outfit["fingerprint"]
+        outfit.pop("_facts", None)  # 与旧 _trim_warm_accessories 一致：重验走原始入口
+        outfit["degraded_note"] = "已去掉不合季节的保暖配饰：" + "、".join(
+            str(f.item.get("name") or f.item.get("sub_category") or "配饰")
+            for f in dropped
+        )
+        return outfit
+
+    @staticmethod
+    def _diagnose_empty(ctx: RecommendContext, rejected_by_rule: Counter[str]) -> str:
+        """空结果兜底：按被拒最多的规则给具体诊断，不返回空泛提示。"""
+        t_min = getattr(ctx, "weather_temp_min", None)
+        if t_min is None:
+            t_min = getattr(ctx, "weather_temp", None)
+        ts = f"{t_min:g}°C" if isinstance(t_min, (int, float)) else "当前温度"
+        cnt = lambda rule: rejected_by_rule.get(rule, 0)
+
+        if cnt("F020"):
+            return (f"今天最低温 {ts}，你衣柜里的外套暂时没有能配的内搭。"
+                    "有外套就要有内搭，建议先添一件薄打底衫或针织衫，我再帮你搭。")
+        if cnt("F017"):
+            return (f"今天最低温 {ts}，衣柜里没有能扛住这个温度的搭配。"
+                    "吊带、背心、短裤、短裙这类夏装早晚太冷，建议补一件长袖上装或薄外套。")
+        if cnt("F018"):
+            return f"今天最低温 {ts}，围巾、手套这类保暖配饰太热了。换成丝巾/项链这类装饰配饰，或者不戴。"
+        if cnt("F010") or cnt("F009") or cnt("F011") or cnt("F012"):
+            if isinstance(t_min, (int, float)) and t_min <= 15:
+                advice = "建议补一件薄针织衫或外套"
+            elif isinstance(t_min, (int, float)) and t_min > 26:
+                advice = "建议补一件短袖或薄款上装"
+            else:
+                advice = "建议补一件厚薄适中的上装"
+            return f"按 {ts} 算，衣柜里现有的单品凑不出保暖量合适的组合（太厚或太薄）。{advice}。"
+        if cnt("F008"):
+            return "你排除的颜色太多，剩下的单品凑不出一套。少排除几种颜色试试。"
+        if cnt("F006") or cnt("F005"):
+            return "衣柜里还缺下装或鞋，或者主色太杂，暂时凑不成完整一套。先补一件基础款试试。"
+        if cnt("F003") or cnt("F004") or cnt("F015") or cnt("F016"):
+            occ = ctx.occasion or "这个场合"
+            return f"「{occ}」场合下衣柜里暂时凑不出合适的搭配，建议补充一两件符合该场合的单品。"
+        if cnt("F013"):
+            return "今天可能下雨，衣柜里没有既适合雨天又符合温度的鞋子，建议补一双防水鞋。"
+        if cnt("F019"):
+            return "夏装和保暖配饰没法同穿，衣柜里暂时没有可直接替换的组合。"
+        if cnt("F022"):
+            return ("一套里同一个最小品类最多只能放一件（比如两只包不能同时出现）。"
+                    "换别的品类试试，或者直接说「换个包」。")
+        return "没有满足当前约束的搭配，建议放宽条件（如减少排除色、换场合）。"
 
     def _score(self, outfit: dict, ctx: RecommendContext) -> tuple[float, list[dict]]:
         """打分：基础分 60 + 各规则加权。"""
@@ -840,13 +1383,66 @@ class RecommendEngine:
             return 0.0, ""  # 混纺/同家族半匹配：不臆造优劣
         return -0.6, f"{f1}与{f2}质感差异较大"
 
+    def _visual_v004(self, outfit: dict) -> tuple[float, str]:
+        """V004 风格一致性：正式轴与运动/甜美等轴同框，明显违和。
+
+        复用 S015 的 _STYLE_AXIS/_STYLE_CONFLICTS；只看有明确 style 的单品，
+        缺失不臆造。衣橱里大量 style 为空，命中才罚，保证不误伤。
+        """
+        axes: dict[str, str] = {}
+        for it in outfit["items"]:
+            style = str(it.get("style") or "").strip()
+            axis = _STYLE_AXIS.get(style)
+            if axis and axis != "clean":
+                axes.setdefault(axis, str(it.get("name") or ""))
+        for a, b in _STYLE_CONFLICTS:
+            if a in axes and b in axes:
+                return -2.0, f"{axes[a]}与{axes[b]}风格冲突"
+        return 0.0, ""
+
+    def _visual_v005(self, outfit: dict) -> tuple[float, str]:
+        """V005 鞋履调性：鞋与整体正式度是否匹配。
+
+        实测「衬衫+运动裤+皮鞋」「冲锋衣+拖鞋」「百褶裙+乐福鞋+腰带」——
+        鞋履是全身最容易被注意到的单品，调性错位拉低整套观感。
+        """
+        shoes = [it for it in outfit["items"] if normalize_category(it.get("category")) == "鞋"]
+        if not shoes:
+            return 0.0, ""
+        shoe = shoes[0]
+        sub = str(shoe.get("sub_category") or "")
+        name = str(shoe.get("name") or "")
+        core = [it for it in outfit["items"] if normalize_category(it.get("category"))
+                in ("上装", "下装", "连衣裙", "套装", "外套")]
+        if not core:
+            return 0.0, ""
+        avg_fl = sum(_formal_int(it.get("formality_level")) for it in core) / len(core)
+        # 运动鞋/帆布鞋 = 休闲轴；皮鞋/乐福鞋 = 正式轴；凉鞋/拖鞋 = 极休闲
+        casual_shoe = sub in ("运动鞋", "帆布鞋", "板鞋", "休闲鞋") or any(
+            k in name for k in ("运动鞋", "帆布鞋", "板鞋"))
+        formal_shoe = sub in ("皮鞋", "乐福鞋", "靴子") or any(
+            k in name for k in ("皮鞋", "乐福", "短靴", "长靴"))
+        very_casual = sub in ("拖鞋", "凉鞋", "洞洞鞋")
+        if formal_shoe and avg_fl <= 2.5:
+            return -1.5, f"{name}偏正式，与整体休闲风格不搭"
+        if casual_shoe and avg_fl >= 4.0:
+            return -1.5, f"{name}太休闲，压不住整体正式感"
+        if very_casual and avg_fl >= 3.5:
+            return -2.0, f"{name}过于随意，不适合这身搭配"
+        # 户外硬壳/功能外套配拖鞋凉鞋：调性极端错位（实测「冲锋衣+拖鞋」）
+        if very_casual and any(_is_outdoor_shell(it) for it in core):
+            return -2.0, f"{name}与功能性外套不搭"
+        return 0.0, ""
+
     def _visual_scores(self, outfit: dict) -> list[dict]:
-        """计算三条视觉子项分。返回明细列表，delta 恒不进主 score。"""
+        """计算视觉子项分。返回明细列表，delta 恒不进主 score。"""
         rows = []
         for rid, name, fn in (
             ("V001", "配色比例", self._visual_v001),
             ("V002", "版型协调", self._visual_v002),
             ("V003", "材质协调", self._visual_v003),
+            ("V004", "风格一致性", self._visual_v004),
+            ("V005", "鞋履调性", self._visual_v005),
         ):
             delta, reason = fn(outfit)
             rows.append({
@@ -992,13 +1588,20 @@ class RecommendEngine:
         items = outfit["items"]
         points = []
 
-        # 天气：只在拿到真实气温时描述，绝不编造一个温度写进推荐理由
+        # F019 降级替换：如实地告诉用户去掉了什么，不能默默改掉搭配
+        if outfit.get("degraded_note"):
+            points.append({"type": "degrade", "text": outfit["degraded_note"] + "，其余单品保留。",
+                           "rule_id": "F019"})
+
+        # 天气：只在拿到真实气温时描述，绝不编造一个温度写进推荐理由。
+        # temp 取 ctx 原值（未取到天气时为 None），不能用打分处的 22.0 兜底值，
+        # 否则会出现「卡片无温度、文案却说 22°C」的矛盾。
         temp = ctx.weather_temp
         wear = [it for it in items if _counts_for_warmth(it)]
         degrees = sum(_item_degrees(it) for it in wear)
         if temp is None:
             points.append({"type": "weather",
-                           "text": "本次未获取到实时天气，方案按你的衣橱厚薄与场合匹配。",
+                           "text": "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
                            "rule_id": "S008"})
         else:
             need = self._warmth_need(temp)
@@ -1063,6 +1666,25 @@ class RecommendEngine:
         if temp_pref.get("style"):
             points.append({"type": "preference", "text": f"照顾到你本次想要的「{temp_pref['style']}」风格。", "rule_id": "S002"})
 
+        # 把已有的规则明细按用户可理解的决策层次组织起来；前端仍可兼容旧 points。
+        positive = [d for d in details if d.get("delta", 0) > 0]
+        negative = [d for d in details if d.get("delta", 0) < 0]
+        sections = [
+            {"type": "constraints", "title": "已满足的约束",
+             "items": [p["text"] for p in points if p["type"] in ("weather", "occasion", "color")][:3]},
+            {"type": "advantages", "title": "主要加分项",
+             "items": [d["name"] for d in positive if d.get("rule_id") not in ("S008",)][:3]},
+        ]
+        if ctx.profile_source == "feedback":
+            sections.append({"type": "personalization", "title": "个性化依据",
+                             "items": ["参考了你的历史反馈偏好"]})
+        elif ctx.profile_source == "cold_start":
+            sections.append({"type": "personalization", "title": "个性化依据",
+                             "items": ["基于你填写的风格和衣橱结构作低置信度推测；反馈后会自动校正"]})
+        if negative:
+            sections.append({"type": "tradeoffs", "title": "需要留意",
+                             "items": [d["name"] for d in negative][:2]})
+
         summary = f"这套搭配得分为 {outfit['score']} 分，"
         if occasion:
             summary += f"适合「{occasion}」"
@@ -1071,9 +1693,10 @@ class RecommendEngine:
         if temp is not None:
             summary += f"，{temp}°C 穿着舒适。"
         else:
-            summary += "。"
+            summary += "（未取到实时天气，按常规厚度搭配）。"
 
-        return {"summary": summary, "points": points}
+        return {"summary": summary, "points": points,
+                "sections": [s for s in sections if s["items"]]}
 
     @staticmethod
     def _is_rainy(ctx) -> bool:
@@ -1141,6 +1764,17 @@ class RecommendEngine:
         return 1.4
 
     @staticmethod
+    def _trial_outfit(items: list[dict]) -> dict:
+        """把 augment/refine 的临时组合包装成硬过滤可判定的结构。"""
+        return {
+            "items": items,
+            "fingerprint": "_".join(sorted(str(it["item_id"]) for it in items)),
+            "categories": {normalize_category(it["category"]) for it in items},
+            "sub_categories": {it.get("sub_category") for it in items},
+            "colors": [it.get("color", "") for it in items if it.get("color")],
+        }
+
+    @staticmethod
     def _hydrate_items(base_items: list[dict], all_items: list[dict]) -> list[dict]:
         """把对话历史里的精简 item（只有 item_id/category/name/image_url）补全为
         引擎输入（warmth_level / season / sub_category 等），避免打分时全用默认值。
@@ -1158,15 +1792,35 @@ class RecommendEngine:
         """
         base_items = self._hydrate_items(base_items, all_items)
         base_ids = {it["item_id"] for it in base_items}
+        base_min_cats = set(minimal_category_keys(base_items))
         target = normalize_category(add_category)
-        cands = [
+        same_cat = [
             it for it in all_items
             if normalize_category(it.get("category")) == target
             and it["item_id"] not in base_ids
         ]
+        # 2026-12-01：「加个配饰」只排除已在方案里的 item_id，结果方案里已有
+        # 链条单肩包，又加了一只托特包。同一最小品类（包包/帽子/围巾…）只能有一件，
+        # 所以先把被占用的子品类从候选里摘掉；F022 是最后一道兜底。
+        cands = [it for it in same_cat
+                 if minimal_category_key(it) not in base_min_cats]
+        if not cands and same_cat:
+            occupied = next((k for k in base_min_cats
+                             if any(minimal_category_key(c) == k for c in same_cat)), "")
+            existing = next((it for it in base_items
+                             if minimal_category_key(it) == occupied), None)
+            label = str((existing or {}).get("name") or occupied or add_category)
+            verb = "换个包" if occupied == "包包" else f"换个{occupied}"
+            return {"outfit": None,
+                    "reason": (f"这套里已经有一件「{label}」（{occupied}），"
+                               f"同一最小品类只能有一件；想换掉它请说「{verb}」。")}
         if not cands:
             return {"outfit": None,
                     "reason": f"衣橱里没有可添加的「{add_category}」单品，先往衣橱补一件吧。"}
+        # 锁定套本身违规（老会话可能是新规则上线前生成的），加任何单品都救不回来
+        if self._reject_reason(self._trial_outfit(base_items), ctx) is not None:
+            return {"outfit": None,
+                    "reason": "这套本身就不符合今天的温度或场合规则，建议先重新推荐一套。"}
 
         exclude = set((ctx.constraints or {}).get("exclude_colors", []))
         if exclude:
@@ -1197,7 +1851,20 @@ class RecommendEngine:
             return s
 
         cands.sort(key=trial_score, reverse=True)
-        best = cands[0]
+        # 2026-11-30：augment 过去直接取排序第一，完全绕过硬过滤。
+        # 现在候选逐套过硬规则，避免「加件外套却没内搭」「加围巾配吊带」。
+        best = None
+        modify_rejects: Counter[str] = Counter()
+        for cand in cands:
+            why = self._reject_reason(self._trial_outfit(base_items + [cand]), ctx)
+            if why is None:
+                best = cand
+                break
+            modify_rejects[why] += 1
+        if best is None:
+            hint = self._diagnose_empty(ctx, modify_rejects)
+            return {"outfit": None,
+                    "reason": f"没找到能加上且符合今天天气的「{add_category}」。{hint}"}
         new_items = sorted(base_items + [best], key=lambda it: _cat_rank(it.get("category")))
         score = round(max(0.0, min(100.0, 70.0 + trial_score(best))), 1)
 
@@ -1225,17 +1892,183 @@ class RecommendEngine:
             "points": points,
         }
 
+    def recolor(self, base_items: list[dict], all_items: list[dict],
+                ctx: RecommendContext, tone: str = "",
+                color_hints: list[str] | None = None) -> dict[str, Any]:
+        """「整体颜色有些单调」：在锁定套上换 1-2 件不同颜色的 SKU。
+
+        2026-12-01 Vivian 拍板：这类指令是**换单品**，不是重新推荐三套，
+        更不是回一句「请输入推荐」。替换件必须与原件同大类、同最小品类
+        （保住版型），只换颜色；候选逐套过硬规则，最多换两件，避免把
+        整套风格推翻。tone 取 亮色/暗色/柔和/丰富，color_hints 是点名色。
+        """
+        base_items = self._hydrate_items(base_items, all_items)
+        if self._reject_reason(self._trial_outfit(base_items), ctx) is not None:
+            return {"outfit": None,
+                    "reason": "这套本身就不符合今天的温度或场合规则，建议先重新推荐一套。"}
+
+        base_ids = {it["item_id"] for it in base_items}
+        exclude = set((ctx.constraints or {}).get("exclude_colors", []))
+        hints = {normalize_color(c) for c in (color_hints or []) if c}
+
+        def tone_value(items: list[dict]) -> float:
+            main = [it for it in items
+                    if normalize_category(it.get("category")) != "配饰"] or items
+            color_list = [normalize_color(it.get("color")) for it in main if it.get("color")]
+            colors = set(color_list)
+            bright = sum(1 for it in main if it.get("color_brightness") == "亮色")
+            dark = sum(1 for it in main if it.get("color_brightness") == "暗色")
+            # 一色独大要罚：一身黑换掉一件才体现「调开色调」
+            dominance = max(Counter(color_list).values(), default=0)
+            v = float(len(colors)) * 3.0 - dominance * 1.5
+            if tone == "亮色":
+                v += bright * 3.0
+            elif tone == "暗色":
+                v += dark * 3.0
+            elif tone == "柔和":
+                mellow = {"米", "白", "灰", "卡其"}
+                v += sum(1.5 for it in main
+                         if normalize_color(it.get("color")) in mellow)
+            if hints:
+                v += sum(2.0 for it in main
+                         if normalize_color(it.get("color")) in hints)
+            return v
+
+        base_value = tone_value(base_items)
+        base_main_colors = {
+            normalize_color(it.get("color")) for it in base_items
+            if normalize_category(it.get("category")) != "配饰" and it.get("color")
+        }
+        # 主视觉部位优先换：上装/连衣裙/套装 > 下装 > 外套 > 鞋 > 配饰
+        slot_weight = {"上装": 1.0, "连衣裙": 1.0, "套装": 1.0, "下装": 0.8,
+                       "外套": 0.7, "鞋": 0.4, "配饰": 0.2}
+
+        slots: list[tuple[int, dict, list[tuple[float, dict, float]]]] = []
+        for idx, old in enumerate(base_items):
+            cat = normalize_category(old.get("category"))
+            sub = minimal_category_key(old)
+            old_color = normalize_color(old.get("color"))
+            opts: list[tuple[float, dict, float]] = []
+            for cand in all_items:
+                if cand["item_id"] in base_ids:
+                    continue
+                if normalize_category(cand.get("category")) != cat:
+                    continue
+                # 同最小品类才换：不能借「换色」把长裤换成半身裙
+                if minimal_category_key(cand) != sub:
+                    continue
+                ccolor = normalize_color(cand.get("color"))
+                if ccolor == old_color or (hints and ccolor not in hints):
+                    continue
+                if cand.get("color") in exclude:
+                    continue
+                trial = base_items[:idx] + [cand] + base_items[idx + 1:]
+                if self._reject_reason(self._trial_outfit(trial), ctx) is not None:
+                    continue
+                # 引入衣橱里这套没出现过的色系才算真的调开色调
+                novelty = 2.0 if ccolor not in base_main_colors else 0.0
+                gain = tone_value(trial) - base_value + novelty
+                if gain > 0:
+                    opts.append((gain, cand, novelty))
+            if opts:
+                opts.sort(key=lambda x: (-x[0], str(x[1].get("item_id"))))
+                slots.append((idx, old, opts[:4]))
+
+        if not slots:
+            return {"outfit": None,
+                    "reason": "衣橱里没有同版型、不同颜色且适合今天天气的单品可换。"
+                              "先往衣橱补一件别的颜色的上衣或裤子，我再帮你调色调。"}
+
+        def trial_for(picks):
+            items = list(base_items)
+            for idx, cand in picks:
+                items[idx] = cand
+            return items
+
+        best_score, best_picks = -1e9, []
+        for idx, old, opts in slots:
+            for gain, cand, _novelty in opts:
+                score = gain + slot_weight.get(normalize_category(old.get("category")), 0.3)
+                if score > best_score:
+                    best_score, best_picks = score, [(idx, cand)]
+        # 第二件要有 marginal 收益才换，避免为了换而换
+        for a in range(len(slots)):
+            i1, o1, opts1 = slots[a]
+            for b in range(a + 1, len(slots)):
+                i2, o2, opts2 = slots[b]
+                for _, c1, n1 in opts1[:3]:
+                    for _, c2, n2 in opts2[:3]:
+                        trial = trial_for([(i1, c1), (i2, c2)])
+                        if self._reject_reason(self._trial_outfit(trial), ctx) is not None:
+                            continue
+                        gain = tone_value(trial) - base_value + n1 + n2
+                        score = (gain
+                                 + slot_weight.get(normalize_category(o1.get("category")), 0.3)
+                                 + slot_weight.get(normalize_category(o2.get("category")), 0.3)
+                                 - 1.2)
+                        if score > best_score:
+                            best_score, best_picks = score, [(i1, c1), (i2, c2)]
+
+        new_items = sorted(trial_for(best_picks), key=lambda it: _cat_rank(it.get("category")))
+        changes = [{"from": base_items[idx].get("name"), "to": cand.get("name")}
+                   for idx, cand in best_picks]
+        summary = "、".join(f"「{c['from']}」换成「{c['to']}」" for c in changes)
+        points = [{"type": "recolor",
+                   "text": f"为了调开整体色调，把{summary}，版型和其余单品保持不变。",
+                   "rule_id": "S003"}]
+        return {
+            "outfit": {
+                "items": new_items,
+                "score": 75.0,
+                "fingerprint": "recolor_" + "_".join(sorted(it["item_id"] for it in new_items)),
+                "categories": {normalize_category(it["category"]) for it in new_items},
+                "sub_categories": {it.get("sub_category") for it in new_items},
+                "colors": [it.get("color", "") for it in new_items if it.get("color")],
+                "reason": {"summary": f"把{summary}，整体色调更有层次。", "points": points},
+            },
+            "changes": changes,
+            "points": points,
+        }
+
     def refine(self, base_items: list[dict], target_category: str,
                all_items: list[dict], ctx: RecommendContext,
-               sub_category: str | None = None) -> dict[str, Any]:
+               sub_category: str | None = None,
+               name_hint: str | None = None) -> dict[str, Any]:
         """锁定一套方案，仅替换目标品类单品，返回单套修改版。
 
         sub_category：用户点名了具体单品（「换成裙子」）时，优先在同一子品类里找替代；
         衣橱里没有该子品类才回退到整个大类，避免换出「名为换裙、实为换裤」。
+        name_hint：用户点名了具体名称（「把毛线帽换掉」）时，只替换那一件，
+        同套里的其他配饰（如围巾）必须保留，不能整类清空。
         """
         base_items = self._hydrate_items(base_items, all_items)
         base_ids = {it["item_id"] for it in base_items}
         target_cat = normalize_category(target_category)
+        # LLM 槽位常把「黑色托特包（配饰）」整串塞进来；括号里是大类标注，不是单品名。
+        hint = str(name_hint or "").strip()
+        if hint:
+            hint = hint.split("（", 1)[0].split("(", 1)[0].strip()
+        # 先定位要换掉的原单品：点名具体名称 > 点名子类 > 该品类第一件
+        old_item = None
+        if hint:
+            old_item = next((it for it in base_items
+                             if hint in str(it.get("name") or "")), None)
+        sub_hit = None
+        if sub_category:
+            sub_hit = next((it for it in base_items
+                            if it.get("sub_category") == sub_category), None)
+        if old_item is None:
+            old_item = sub_hit
+        # 点名了具体单品却两处都没命中：不能静默换成同品类的其他件（例如
+        # 「毛线帽怪怪的」把围巾换掉），明确告知这套里没有它。
+        if hint and old_item is None:
+            return {"outfit": None,
+                    "reason": f"这套里没有「{hint}」，我没法直接换它。"
+                              f"你可以说「加一件{hint}」或指定其他单品。"}
+        if old_item is None:
+            old_item = next((it for it in base_items
+                             if normalize_category(it.get("category")) == target_cat), None)
+        old_id = old_item["item_id"] if old_item else None
         # 候选：同品类、可穿、且不在原方案中
         cands = [
             it for it in all_items
@@ -1258,7 +2091,11 @@ class RecommendEngine:
         if exclude_colors:
             cands = [c for c in cands if c.get("color") not in exclude_colors] or cands
 
-        kept = [it for it in base_items if normalize_category(it.get("category")) != target_cat]
+        # 点名具体单品时只拿掉那一件；没点名才保持旧的「整类替换」口径。
+        if old_id:
+            kept = [it for it in base_items if it["item_id"] != old_id]
+        else:
+            kept = [it for it in base_items if normalize_category(it.get("category")) != target_cat]
 
         def trial_score(cand):
             trial_items = kept + [cand]
@@ -1279,14 +2116,26 @@ class RecommendEngine:
             return s
 
         cands.sort(key=trial_score, reverse=True)
-        best = cands[0]
+        # 2026-11-30：refine 过去直接取排序第一，绕过硬过滤。
+        # 「把针织衫换成吊带」在 12℃ 也能通过——现在逐套过规则。
+        best = None
+        modify_rejects: Counter[str] = Counter()
+        for cand in cands:
+            why = self._reject_reason(self._trial_outfit(kept + [cand]), ctx)
+            if why is None:
+                best = cand
+                break
+            modify_rejects[why] += 1
+        if best is None:
+            hint = self._diagnose_empty(ctx, modify_rejects)
+            return {"outfit": None,
+                    "reason": f"没找到能替换且符合今天天气的「{target_category}」。{hint}"}
         new_items = kept + [best]
 
         for it in new_items:
             it["score"] = round(60.0 + trial_score(best), 1)
         new_items.sort(key=lambda it: _cat_rank(it.get("category")))
 
-        old_item = next((it for it in base_items if normalize_category(it.get("category")) == target_cat), None)
         new_deg = sum(_item_degrees(it) for it in new_items if _counts_for_warmth(it))
         if temp is not None:
             points = [{"type": "weather",
@@ -1300,6 +2149,10 @@ class RecommendEngine:
         if old_item:
             points.append({"type": "refine",
                            "text": f"保留原方案其余 {len(kept)} 件，把「{old_item.get('name')}」换成「{best.get('name')}」。",
+                           "rule_id": "R001"})
+        elif name_hint:
+            points.append({"type": "refine",
+                           "text": f"这套里没有「{name_hint}」，按天气补上了「{best.get('name')}」。",
                            "rule_id": "R001"})
 
         return {

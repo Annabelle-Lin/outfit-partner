@@ -1,0 +1,4893 @@
+{
+  "cold_travel": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F010": 2216,
+      "F016": 1980,
+      "F017": 1752
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F010": 2216,
+      "F016": 1980,
+      "F017": 1752
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b01_o02_s02_t03",
+        "item_ids": [
+          "t03",
+          "b01",
+          "o02",
+          "s02",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 -5.0°C，衣物折算约 18°C，相加 13°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「旅游」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 -5.0°C，衣物折算约 18°C，相加 13°C 贴近 26°C 舒适线。",
+                "整体风格符合「旅游」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「旅游」，-5.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": -1.5,
+            "name": "鞋履调性",
+            "reason": "黑色乐福鞋偏正式，与整体休闲风格不搭",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b03_o01_s03_t03",
+        "item_ids": [
+          "t03",
+          "b03",
+          "o01",
+          "s03",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 -5.0°C，衣物折算约 18°C，相加 13°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「旅游」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 -5.0°C，衣物折算约 18°C，相加 13°C 贴近 26°C 舒适线。",
+                "整体风格符合「旅游」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 74.5 分，适合「旅游」，-5.0°C 穿着舒适。"
+        },
+        "score": 74.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b05_o02_s01_t03",
+        "item_ids": [
+          "t03",
+          "b05",
+          "o02",
+          "s01",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 -5.0°C，衣物折算约 18°C，相加 13°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「旅游」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 -5.0°C，衣物折算约 18°C，相加 13°C 贴近 26°C 舒适线。",
+                "整体风格符合「旅游」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「旅游」，-5.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "cool_daily": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F009": 544,
+      "F010": 374,
+      "F016": 1980,
+      "F017": 1752
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F009": 544,
+      "F010": 374,
+      "F016": 1980,
+      "F017": 1752
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b03_o03_s02_t03",
+        "item_ids": [
+          "t03",
+          "b03",
+          "o03",
+          "s02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 15.0°C，衣物折算约 10°C，相加 25°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 15.0°C，衣物折算约 10°C，相加 25°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 77.5 分，适合「日常」，15.0°C 穿着舒适。"
+        },
+        "score": 77.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b06_o04_s01_t05",
+        "item_ids": [
+          "t05",
+          "b06",
+          "o04",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 15.0°C，衣物折算约 10°C，相加 25°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 15.0°C，衣物折算约 10°C，相加 25°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「日常」，15.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a02_b01_o02_s02_t01",
+        "item_ids": [
+          "t01",
+          "b01",
+          "o02",
+          "s02",
+          "a02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 15.0°C，衣物折算约 11°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 15.0°C，衣物折算约 11°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「日常」，15.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": -1.5,
+            "name": "鞋履调性",
+            "reason": "黑色乐福鞋偏正式，与整体休闲风格不搭",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "exclude_black": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F008": 6344,
+      "F009": 26,
+      "F016": 14,
+      "F017": 96,
+      "F019": 2
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F008": 6344,
+      "F009": 26,
+      "F016": 14,
+      "F017": 96,
+      "F019": 2
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b03_o03_s01_t02",
+        "item_ids": [
+          "t02",
+          "b03",
+          "o03",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b05_s01_t05",
+        "item_ids": [
+          "t05",
+          "b05",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "面料季节适配",
+                "风格协调",
+                "正式度契合场合"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 73.0 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 73.0,
+        "score_details": [
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b05_o03_s01_t02",
+        "item_ids": [
+          "t02",
+          "b05",
+          "o03",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "hot_out": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F002": 1215,
+      "F005": 1038,
+      "F009": 2050,
+      "F016": 1980,
+      "F018": 752
+    },
+    "rejected_recommend": {
+      "F002": 1215,
+      "F005": 1038,
+      "F009": 2050,
+      "F016": 1980,
+      "F018": 752
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "a02_b03_s04_t07",
+        "item_ids": [
+          "t07",
+          "b03",
+          "s04",
+          "a02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 31.0°C 高于 26°C，按清凉夏装标准挑选轻薄单品。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S011",
+              "text": "单层清凉穿搭，透气散热，适合高温天气。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「出游」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 31.0°C 高于 26°C，按清凉夏装标准挑选轻薄单品。",
+                "整体风格符合「出游」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 75.5 分，适合「出游」，31.0°C 穿着舒适。"
+        },
+        "score": 75.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.5,
+            "name": "配色比例",
+            "reason": "鞋/配饰有点睛色",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b04_s01_t02",
+        "item_ids": [
+          "t02",
+          "b04",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 31.0°C 高于 26°C，按清凉夏装标准挑选轻薄单品。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S011",
+              "text": "单层清凉穿搭，透气散热，适合高温天气。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「出游」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 31.0°C 高于 26°C，按清凉夏装标准挑选轻薄单品。",
+                "整体风格符合「出游」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格协调"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 72.5 分，适合「出游」，31.0°C 穿着舒适。"
+        },
+        "score": 72.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "s03_u01",
+        "item_ids": [
+          "s03",
+          "u01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 31.0°C 高于 26°C，按清凉夏装标准挑选轻薄单品。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S011",
+              "text": "单层清凉穿搭，透气散热，适合高温天气。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「出游」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 1 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 31.0°C 高于 26°C，按清凉夏装标准挑选轻薄单品。",
+                "整体风格符合「出游」场景的着装要求。",
+                "主色控制在 1 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            },
+            {
+              "items": [
+                "正式度偏离场合"
+              ],
+              "title": "需要留意",
+              "type": "tradeoffs"
+            }
+          ],
+          "summary": "这套搭配得分为 70.5 分，适合「出游」，31.0°C 穿着舒适。"
+        },
+        "score": 70.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": -3.0,
+            "name": "正式度偏离场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "材质协调",
+            "reason": "",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "interview": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F003": 3000,
+      "F005": 15,
+      "F009": 168,
+      "F010": 12,
+      "F015": 4200
+    },
+    "rejected_recommend": {
+      "F003": 3000,
+      "F005": 15,
+      "F009": 168,
+      "F010": 12,
+      "F015": 4200
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b02_o03_s02_t01",
+        "item_ids": [
+          "t01",
+          "b02",
+          "o03",
+          "s02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 20.0°C，衣物折算约 6°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「面试」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 20.0°C，衣物折算约 6°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「面试」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 74.5 分，适合「面试」，20.0°C 穿着舒适。"
+        },
+        "score": 74.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a02_b05_s02_t03",
+        "item_ids": [
+          "t03",
+          "b05",
+          "s02",
+          "a02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 20.0°C，衣物折算约 6°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「面试」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 20.0°C，衣物折算约 6°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「面试」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            },
+            {
+              "items": [
+                "正式度偏离场合"
+              ],
+              "title": "需要留意",
+              "type": "tradeoffs"
+            }
+          ],
+          "summary": "这套搭配得分为 70.5 分，适合「面试」，20.0°C 穿着舒适。"
+        },
+        "score": 70.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": -3.0,
+            "name": "正式度偏离场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b02_s03_t08",
+        "item_ids": [
+          "t08",
+          "b02",
+          "s03",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 20.0°C，衣物折算约 7°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「面试」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 20.0°C，衣物折算约 7°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「面试」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 74.0 分，适合「面试」，20.0°C 穿着舒适。"
+        },
+        "score": 74.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "profile_match": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F009": 2315,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 19
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F009": 2315,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 19
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b02_o03_s02_t02",
+        "item_ids": [
+          "t02",
+          "b02",
+          "o03",
+          "s02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "长期偏好匹配",
+                "色彩协调-同色系",
+                "洋葱式分层叠穿"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 77.8 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 77.8,
+        "score_details": [
+          {
+            "delta": 1.8,
+            "name": "长期偏好匹配",
+            "rule_id": "S003"
+          },
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a04_b06_s01_t05",
+        "item_ids": [
+          "t05",
+          "b06",
+          "s01",
+          "a04"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "长期偏好匹配",
+                "色彩协调-同色系",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 75.8 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 75.8,
+        "score_details": [
+          {
+            "delta": 1.8,
+            "name": "长期偏好匹配",
+            "rule_id": "S003"
+          },
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": -2.0,
+            "name": "风格一致性",
+            "reason": "黑色链条包与蓝色卫衣风格冲突",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b05_s05_t07",
+        "item_ids": [
+          "t07",
+          "b05",
+          "s05",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "长期偏好匹配",
+                "色彩协调-同色系",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.5 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 76.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "长期偏好匹配",
+            "rule_id": "S003"
+          },
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": -1.5,
+            "name": "鞋履调性",
+            "reason": "黑色短靴偏正式，与整体休闲风格不搭",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "rainy": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F009": 1367,
+      "F010": 290,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 35,
+      "F021": 554
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F009": 1367,
+      "F010": 309,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 35,
+      "F021": 554
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b05_o03_s02_t07",
+        "item_ids": [
+          "t07",
+          "b05",
+          "o03",
+          "s02",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 18.0°C，衣物折算约 9°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 18.0°C，衣物折算约 9°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "雨天内外层防护"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 80.5 分，适合「日常」，18.0°C 穿着舒适。"
+        },
+        "score": 80.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 1.0,
+            "name": "雨天内外层防护",
+            "rule_id": "S014"
+          },
+          {
+            "delta": 2.0,
+            "name": "雨天鞋履适配",
+            "rule_id": "S010"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b03_o03_s01_t05",
+        "item_ids": [
+          "t05",
+          "b03",
+          "o03",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 18.0°C，衣物折算约 8°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 18.0°C，衣物折算约 8°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "雨天鞋履适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 78.0 分，适合「日常」，18.0°C 穿着舒适。"
+        },
+        "score": 78.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 2.0,
+            "name": "雨天鞋履适配",
+            "rule_id": "S010"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a02_b01_o03_s02_t08",
+        "item_ids": [
+          "t08",
+          "b01",
+          "o03",
+          "s02",
+          "a02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 18.0°C，衣物折算约 8°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 18.0°C，衣物折算约 8°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "雨天鞋履适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.5 分，适合「日常」，18.0°C 穿着舒适。"
+        },
+        "score": 76.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 2.0,
+            "name": "雨天鞋履适配",
+            "rule_id": "S010"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "shown_and_rejected": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F009": 2315,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 19
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F009": 2315,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 19
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b01_o03_s01_t02",
+        "item_ids": [
+          "t02",
+          "b01",
+          "o03",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b02_s03_t08",
+        "item_ids": [
+          "t08",
+          "b02",
+          "s03"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            },
+            {
+              "items": [
+                "正式度偏离场合"
+              ],
+              "title": "需要留意",
+              "type": "tradeoffs"
+            }
+          ],
+          "summary": "这套搭配得分为 70.5 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 70.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": -3.0,
+            "name": "正式度偏离场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b05_s02_t07",
+        "item_ids": [
+          "t07",
+          "b05",
+          "s02",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 75.5 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 75.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": -1.5,
+            "name": "鞋履调性",
+            "reason": "黑色乐福鞋偏正式，与整体休闲风格不搭",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "sport": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F004": 7296,
+      "F005": 12,
+      "F009": 94,
+      "F019": 9,
+      "F021": 50
+    },
+    "rejected_recommend": {
+      "F004": 7296,
+      "F005": 12,
+      "F009": 94,
+      "F019": 9,
+      "F021": 50
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b06_s01_t05",
+        "item_ids": [
+          "t05",
+          "b06",
+          "s01",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 20.0°C，衣物折算约 7°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「运动」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 20.0°C，衣物折算约 7°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「运动」场景的着装要求。",
+                "单品正式度与场合要求一致。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "面料季节适配",
+                "风格统一",
+                "正式度契合场合"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 74.5 分，适合「运动」，20.0°C 穿着舒适。"
+        },
+        "score": 74.5,
+        "score_details": [
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b04_s01_t05",
+        "item_ids": [
+          "t05",
+          "b04",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 20.0°C，衣物折算约 4°C，相加 24°C 略偏凉。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「运动」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 20.0°C，衣物折算约 4°C，相加 24°C 略偏凉。",
+                "整体风格符合「运动」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格协调"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 70.0 分，适合「运动」，20.0°C 穿着舒适。"
+        },
+        "score": 70.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 5.0,
+            "name": "26℃穿衣法-保暖总额接近",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.0,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b03_s01_t07",
+        "item_ids": [
+          "t07",
+          "b03",
+          "s01",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 20.0°C，衣物折算约 5°C，相加 25°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「运动」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 20.0°C，衣物折算约 5°C，相加 25°C 贴近 26°C 舒适线。",
+                "整体风格符合「运动」场景的着装要求。",
+                "单品正式度与场合要求一致。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "面料季节适配",
+                "风格协调",
+                "正式度接近场合"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 71.5 分，适合「运动」，20.0°C 穿着舒适。"
+        },
+        "score": 71.5,
+        "score_details": [
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "summer_scarf_f019": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F009": 2355,
+      "F010": 280,
+      "F016": 1980,
+      "F019": 125,
+      "F021": 445
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F009": 2355,
+      "F010": 332,
+      "F016": 1980,
+      "F019": 125,
+      "F021": 445
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b03_o03_s04_t07",
+        "item_ids": [
+          "t07",
+          "b03",
+          "o03",
+          "s04"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 19.0°C，衣物折算约 6°C，相加 25°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 19.0°C，衣物折算约 6°C，相加 25°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 77.5 分，适合「日常」，19.0°C 穿着舒适。"
+        },
+        "score": 77.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.5,
+            "name": "配色比例",
+            "reason": "鞋/配饰有点睛色",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a04_b04_s01_t04",
+        "item_ids": [
+          "t04",
+          "b04",
+          "s01",
+          "a04"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 19.0°C，衣物折算约 6°C，相加 25°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 19.0°C，衣物折算约 6°C，相加 25°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格协调"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 74.0 分，适合「日常」，19.0°C 穿着舒适。"
+        },
+        "score": 74.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": -2.0,
+            "name": "风格一致性",
+            "reason": "黑色链条包与白色皮质运动鞋风格冲突",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b05_s03_t08",
+        "item_ids": [
+          "t08",
+          "b05",
+          "s03",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 19.0°C，衣物折算约 7°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 19.0°C，衣物折算约 7°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格协调"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 72.5 分，适合「日常」，19.0°C 穿着舒适。"
+        },
+        "score": 72.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "unknown_weather": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F016": 1980,
+      "F019": 292
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F016": 1980,
+      "F019": 292
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b03_o03_s02_t03",
+        "item_ids": [
+          "t03",
+          "b03",
+          "o03",
+          "s02"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "风格统一",
+                "正式度契合场合"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 66.0 分，适合「日常」（未取到实时天气，按常规厚度搭配）。"
+        },
+        "score": 66.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b06_o04_s01_t05",
+        "item_ids": [
+          "t05",
+          "b06",
+          "o04",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "风格统一",
+                "正式度接近场合"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 64.5 分，适合「日常」（未取到实时天气，按常规厚度搭配）。"
+        },
+        "score": 64.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 0.5,
+            "name": "正式度接近场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 1.5,
+            "name": "配色比例",
+            "reason": "大面积以蓝为主色，配色聚焦；中性色作辅助底，主次分明",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "s03_u01",
+        "item_ids": [
+          "s03",
+          "u01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 1 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "本次未获取到实时天气，方案按你的衣橱厚薄搭配，建议以实际体感调整。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 1 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            },
+            {
+              "items": [
+                "正式度偏离场合"
+              ],
+              "title": "需要留意",
+              "type": "tradeoffs"
+            }
+          ],
+          "summary": "这套搭配得分为 61.0 分，适合「日常」（未取到实时天气，按常规厚度搭配）。"
+        },
+        "score": 61.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": -3.0,
+            "name": "正式度偏离场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "材质协调",
+            "reason": "",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  },
+  "warm_daily": {
+    "empty_reason": "",
+    "rejected_full": {
+      "F005": 1038,
+      "F009": 2315,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 19
+    },
+    "rejected_recommend": {
+      "F005": 1038,
+      "F009": 2315,
+      "F016": 1980,
+      "F017": 1254,
+      "F019": 19
+    },
+    "top3": [
+      {
+        "degraded_note": "",
+        "fingerprint": "b01_o03_s01_t02",
+        "item_ids": [
+          "t02",
+          "b01",
+          "o03",
+          "s01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "S013",
+              "text": "上下分层叠穿，采用洋葱式穿法，可按体感随时增减。",
+              "type": "layering"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 3 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "各单品风格协调，没有明显的混搭冲突。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 3 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "洋葱式分层叠穿",
+                "面料季节适配"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 76.0 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 76.0,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 2.0,
+            "name": "洋葱式分层叠穿",
+            "rule_id": "S013"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 1.5,
+            "name": "风格协调",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "b02_s03_t08",
+        "item_ids": [
+          "t08",
+          "b02",
+          "s03"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 4°C，相加 26°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            },
+            {
+              "items": [
+                "正式度偏离场合"
+              ],
+              "title": "需要留意",
+              "type": "tradeoffs"
+            }
+          ],
+          "summary": "这套搭配得分为 70.5 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 70.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": -3.0,
+            "name": "正式度偏离场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "鞋履调性",
+            "reason": "",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      },
+      {
+        "degraded_note": "",
+        "fingerprint": "a01_b05_s02_t07",
+        "item_ids": [
+          "t07",
+          "b05",
+          "s02",
+          "a01"
+        ],
+        "reason": {
+          "points": [
+            {
+              "rule_id": "S008",
+              "text": "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+              "type": "weather"
+            },
+            {
+              "rule_id": "F003",
+              "text": "整体风格符合「日常」场景的着装要求。",
+              "type": "occasion"
+            },
+            {
+              "rule_id": "F005",
+              "text": "主色控制在 2 种，符合三色原则。",
+              "type": "color"
+            },
+            {
+              "rule_id": "S015",
+              "text": "上装、下装与外套风格统一，视觉语言一致。",
+              "type": "style"
+            },
+            {
+              "rule_id": "S016",
+              "text": "单品正式度与场合要求一致。",
+              "type": "occasion"
+            }
+          ],
+          "sections": [
+            {
+              "items": [
+                "气温 22.0°C，衣物折算约 5°C，相加 27°C 贴近 26°C 舒适线。",
+                "整体风格符合「日常」场景的着装要求。",
+                "主色控制在 2 种，符合三色原则。"
+              ],
+              "title": "已满足的约束",
+              "type": "constraints"
+            },
+            {
+              "items": [
+                "色彩协调-同色系",
+                "面料季节适配",
+                "风格统一"
+              ],
+              "title": "主要加分项",
+              "type": "advantages"
+            }
+          ],
+          "summary": "这套搭配得分为 75.5 分，适合「日常」，22.0°C 穿着舒适。"
+        },
+        "score": 75.5,
+        "score_details": [
+          {
+            "delta": 1.0,
+            "name": "色彩协调-同色系",
+            "rule_id": "S004"
+          },
+          {
+            "delta": 9.0,
+            "name": "26℃穿衣法-保暖总额精准",
+            "rule_id": "S008"
+          },
+          {
+            "delta": 0.5,
+            "name": "面料季节适配",
+            "rule_id": "S009"
+          },
+          {
+            "delta": 3.0,
+            "name": "风格统一",
+            "rule_id": "S015"
+          },
+          {
+            "delta": 2.0,
+            "name": "正式度契合场合",
+            "rule_id": "S016"
+          }
+        ],
+        "visual_scores": [
+          {
+            "delta": 0.0,
+            "name": "配色比例",
+            "reason": "",
+            "rule_id": "V001",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "版型协调",
+            "reason": "",
+            "rule_id": "V002",
+            "shadow": true
+          },
+          {
+            "delta": 0.5,
+            "name": "材质协调",
+            "reason": "整套以棉为主，质感统一",
+            "rule_id": "V003",
+            "shadow": true
+          },
+          {
+            "delta": 0.0,
+            "name": "风格一致性",
+            "reason": "",
+            "rule_id": "V004",
+            "shadow": true
+          },
+          {
+            "delta": -1.5,
+            "name": "鞋履调性",
+            "reason": "黑色乐福鞋偏正式，与整体休闲风格不搭",
+            "rule_id": "V005",
+            "shadow": true
+          }
+        ]
+      }
+    ]
+  }
+}

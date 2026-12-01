@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import schemas, security, utils
-from app.api import ok
+from app.api import ok, weather
 from app.db import (
     ChatMessage,
     ChatSession,
@@ -151,6 +151,7 @@ def update_profile(req: schemas.UserProfileUpdate, db: Session = Depends(get_db)
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
 
+    old_city = (user.city or "").strip()
     if req.nickname is not None:
         user.nickname = req.nickname
     if req.avatar is not None:
@@ -186,6 +187,11 @@ def update_profile(req: schemas.UserProfileUpdate, db: Session = Depends(get_db)
 
     db.commit()
     db.refresh(user)
+    # 新城市后台立即预热：首页天气与对话不用等外部 API 首次超时。
+    # 只在新城市与旧城市不同时才触发，避免每次保存资料都打外部接口。
+    new_city = (user.city or "").strip()
+    if new_city and new_city != old_city:
+        weather.prefetch_city_async(new_city, force=True)
     return ok(data=_user_to_response(user))
 
 

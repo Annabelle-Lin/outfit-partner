@@ -114,6 +114,9 @@ class ChatSession(Base):
     occasion = Column(String, default="")
     weather_city = Column(String, default="")
     weather_temp = Column(Float, default=22.0)
+    # 2026-11-30：早晚温差单独存。低温硬规则只看这里，不用代表温度替代。
+    weather_temp_min = Column(Float, nullable=True)
+    weather_temp_max = Column(Float, nullable=True)
     weather_rain = Column(String, default="未知")
     # 降雨概率（0-100）：比天气文案更可靠，用于判断是否需要避雨鞋履
     weather_rain_prob = Column(Float, nullable=True)
@@ -199,7 +202,7 @@ class OutfitRecord(Base):
 
 
 class FashionInspo(Base):
-    """时尚资讯灵感图（Vogue / ELLE RSS 采集，月度更新）。
+    """时尚资讯灵感图（多源 RSS 采集）。
 
     只存 RSS 自带的标题、链接、图片本地路径与从条目提取的中文标签，
     不转载正文。图片下载到 data/uploads/inspo/，由 /uploads 静态挂载对外提供。
@@ -207,7 +210,7 @@ class FashionInspo(Base):
     __tablename__ = "fashion_inspo"
 
     inspo_id = Column(String, primary_key=True, index=True)
-    source = Column(String, default="")       # vogue / elle
+    source = Column(String, default="")       # vogue / elle / bazaar / ...
     title = Column(String, default="")
     link = Column(String, default="")
     image_path = Column(String, default="")   # /uploads/inspo/xxx.jpg
@@ -216,6 +219,24 @@ class FashionInspo(Base):
     tags = Column(JSON, default=list)         # 中文标签：颜色/风格/单品
     batch = Column(String, default="")        # 采集批次 YYYY-MM
     fetched_at = Column(DateTime, default=datetime.utcnow)
+    # 首页「时尚资讯」板块：把资讯改写成中文主题 + 一句看点 + 逐条图文详解。
+    # 由 LLM 生成后写回缓存；无 key / 失败时前端降级显示标签。
+    zh_title = Column(String, default="")
+    zh_summary = Column(String, default="")
+    # [{"label": "看点", "text": "..."}, {"label": "美学逻辑", "text": "..."}, ...]
+    zh_detail = Column(JSON, default=list)
+
+
+class FashionDailyPick(Base):
+    """每日精选：一天只推一条，纯审美积累，不与用户衣橱挂钩。
+
+    当天采集失败时保留上一日的 pick，前端始终有内容可看。
+    """
+    __tablename__ = "fashion_daily_pick"
+
+    day = Column(String, primary_key=True)    # YYYY-MM-DD
+    inspo_id = Column(String, index=True, nullable=False)
+    picked_at = Column(DateTime, default=datetime.utcnow)
 
 
 def _ensure_user_columns():
@@ -250,6 +271,8 @@ def _ensure_session_columns():
     existing = {c["name"] for c in inspector.get_columns("chat_sessions")}
     wanted = {
         "weather_rain_prob": "FLOAT",
+        "weather_temp_min": "FLOAT",
+        "weather_temp_max": "FLOAT",
     }
     with engine.begin() as conn:
         for name, coltype in wanted.items():
@@ -257,11 +280,27 @@ def _ensure_session_columns():
                 conn.execute(text(f'ALTER TABLE chat_sessions ADD COLUMN {name} {coltype}'))
 
 
+def _ensure_inspo_columns():
+    """给已存在的 fashion_inspo 表补中文主题 / 图文详解列（老库迁移）。"""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    if "fashion_inspo" not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns("fashion_inspo")}
+    wanted = {"zh_title": "VARCHAR", "zh_summary": "VARCHAR", "zh_detail": "JSON"}
+    with engine.begin() as conn:
+        for name, coltype in wanted.items():
+            if name not in existing:
+                conn.execute(text(f'ALTER TABLE fashion_inspo ADD COLUMN {name} {coltype}'))
+
+
 def init_db():
     """启动时建表，并补齐历史库缺失的新列。"""
     Base.metadata.create_all(bind=engine)
     _ensure_user_columns()
     _ensure_session_columns()
+    _ensure_inspo_columns()
 
 # ---------- 轻量 schema 迁移（2.3 新增 evidence 列） ----------
 def _ensure_columns() -> None:

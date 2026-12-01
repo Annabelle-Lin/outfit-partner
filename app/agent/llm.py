@@ -8,6 +8,7 @@
 - 支持带入最近几轮对话（多轮上下文），超时与轮数由 config 统一配置
 """
 import json
+import re
 import urllib.request
 from typing import Any
 
@@ -37,6 +38,49 @@ def _chat_headers(key: str) -> dict:
 
 def _chat_url(base_url: str) -> str:
     return f"{base_url.rstrip('/')}/chat/completions"
+
+
+# 回答文本统一清洗（2026-12-01）
+# 背景：模型偶尔把知识库表格、参考来源清单、孤立标点直接吐进正文，
+# 前端又按换行逐行拆段，结果一屏碎行 + 行内加粗被误判成小标题。
+# 这里在模型出口做一次结构性清洗，前端只负责把干净文本排版。
+_ANSWER_REF_HEAD = re.compile(
+    r"(?m)^\s*(?:参考来源|参考资料|参考出处|引用资料|References|Sources)\s*(?:[:：][^\n]*)?$")
+_ANSWER_TABLE_ROW = re.compile(r"(?m)^\s*\|[^\n]*\|\s*$")
+_ANSWER_PUNCT_LINE = re.compile(r"(?m)^\s*[。：:；;，,、.…\-—*#\s]+\s*$")
+_ANSWER_BLANKS = re.compile(r"\n{3,}")
+_ANSWER_FENCE = re.compile(r"```[\s\S]*?```")
+_ANSWER_MAX_CHARS = 1200
+
+
+def normalize_answer_text(text: str | None) -> str:
+    """把模型/检索兜底文案收敛成可直接排版的纯文本。
+
+    只删结构噪声（表格行、参考清单、孤立标点、代码围栏），不改语义，
+    保留 **行内加粗** 与 [1] 引用标注交给前端渲染。
+    """
+    if not text:
+        return ""
+    t = str(text).strip()
+    t = _ANSWER_FENCE.sub("", t)
+    m = _ANSWER_REF_HEAD.search(t)
+    if m:
+        t = t[:m.start()]
+    t = _ANSWER_TABLE_ROW.sub("", t)
+    t = _ANSWER_PUNCT_LINE.sub("", t)
+    t = "\n".join(line.rstrip() for line in t.splitlines())
+    t = _ANSWER_BLANKS.sub("\n\n", t).strip()
+    if t.count("**") % 2:
+        # 落单的 ** 会让前端加粗解析吞掉半段文字，直接去掉最后一个
+        idx = t.rfind("**")
+        t = t[:idx] + t[idx + 2:]
+    if len(t) > _ANSWER_MAX_CHARS:
+        cut = t[:_ANSWER_MAX_CHARS - 1]
+        brk = cut.rfind("\n")
+        if brk > _ANSWER_MAX_CHARS // 2:
+            cut = cut[:brk]
+        t = cut.rstrip() + "…"
+    return t
 
 
 def _build_system_prompt() -> str:
@@ -70,8 +114,12 @@ def _build_system_prompt() -> str:
         "说「有相近的/疑似有」并列出依据；确实没有才说没有并给替代建议。"
         "绝对不要回答「看不到具体单品名称」「只能看到分类总数」「无法查看衣橱」这类推脱话；\n"
         "7. 回答衣橱检索类问题时，不要罗列知识库长文，直接给检索结论（有/疑似有/没有+具体单品）；\n"
-        "8. 排版要清爽易读：按要点分成 2-4 个条目，每个条目的关键词/小标题用 **加粗** 包裹，"
-        "条目之间空一行；不要把整段回答挤成一坨，也不要输出 Markdown 表格。"
+        "8. 排版要清爽易读：按要点分成 2-4 个条目，每条一个完整句子，条目之间空一行；"
+        "关键词/小标题用 **加粗** 包裹，但加粗只包词组、不要把整句包进去，"
+        "加粗后面直接接正文、不要另起一行、不要跟一个单独的句号或冒号；\n"
+        "9. 严禁输出「参考来源」「参考资料」清单（页面会单独展示来源），"
+        "严禁 Markdown 表格、代码围栏、知识库原文的行号/规则编号（如（38）、2:07），"
+        "严禁在结尾写「回复完成」一类过程提示。"
     )
 
 
@@ -236,7 +284,7 @@ def ask(query: str, passages: list[dict[str, Any]], timeout: float | None = None
         )
         answer = data["choices"][0]["message"]["content"]
         return {
-            "answer": answer.strip(),
+            "answer": normalize_answer_text(answer),
             "sources": [
                 {"doc": p["doc"], "title": p["title"], "source": p["source"], "score": p["score"]}
                 for p in passages
@@ -251,9 +299,11 @@ def ask(query: str, passages: list[dict[str, Any]], timeout: float | None = None
 # 「搭一套煎饼」被裸词放行（2026-11-18 三张截图）。改为 LLM 主裁决：
 # 一次调用输出 domain + intent，本地词表降级为后置窄修正，不再前置放行。
 _CLASSIFY_SYSTEM = (
-    "你是智能穿搭助手的请求路由器。对用户每句话，先判断是否属于助手能力范围，再判断意图。\n"
-    "只输出一个 JSON，不要解释、不要 markdown：{\"domain\":\"in|out\",\"intent\":\"标签\"}\n"
-    "domain=out 时 intent 固定为 off_topic。\n\n"
+    "你是智能穿搭助手的请求路由器。对用户每句话，判断在不在域、什么意图，并抽出执行所需槽位。\n"
+    "只输出一个 JSON，不要解释、不要 markdown：\n"
+    "{\"domain\":\"in|out\",\"intent\":\"标签\",\"slots\":{...}}\n"
+    "domain=out 时 intent 固定为 off_topic、slots 为空对象。\n"
+    "不需要的槽位一律留空字符串或 null，不要猜、不要编。\n\n"
     "【属于 in 的五类能力】\n"
     "1. 要穿搭方案：今天/出门/上班穿什么、帮我搭一套、推荐几套、换一批、对比方案、改某单品\n"
     "2. 穿搭知识原理：颜色搭配、风格、体型适配、面料、保养收纳、三色原则\n"
@@ -280,29 +330,84 @@ _CLASSIFY_SYSTEM = (
     "- reject：不满意、都不喜欢\n"
     "- accept：满意、就要这套\n"
     "- free_text：模糊偏好（亮一点、基础款）\n"
-    "有语病、口语、错别字时先理解真实意图再归类。"
+    "- augment：在已选方案上再加一件（加个配饰/添件外套）\n"
+    "- lock：满意并锁定某一套（就这套/第一套不错）\n"
+    "有语病、口语、错别字时先理解真实意图再归类。\n\n"
+    "【slots 槽位规则】\n"
+    "- index：用户点名第几套，1/2/3；没点名留 null。「第二套」=2，「就这套」默认 1。\n"
+    "- target_ref：用户要改/要换掉的那件衣服，必须逐字照抄【当前方案单品】里的完整名称，"
+    "一个字都不能改。「毛线帽」「头上那顶」「那个黑的」指方案里对应那件时，照抄它的完整名称。"
+    "绝对禁止「挑一件最接近的」：用户说「毛线帽」而列表里只有围巾时，"
+    "target_ref 必须为 null，并把「毛线帽」填进 unresolved_ref。\n"
+    "- unresolved_ref：target_ref 解析不出来时，把用户原话里指那件的说法原样填进来（如「毛线帽」）。\n"
+    "- to_ref：用户想换成的东西，照用户原话填（如「丝巾」「靴子」「黑色」）；没说留空字符串。\n"
+    "- color：用户明确要排除或偏好的颜色词（不要黑→「黑」）；没有留空字符串。\n"
+    "- city / days：travel 意图时的目的地城市和天数；没有留 null。\n"
+    "除上述字段外不要输出别的字段。槽位只服务于用户明确说出口的内容，不要替用户做主。"
 )
 
 _CLASSIFY_ALLOWED = {"knowledge", "recommend", "compare", "refine", "free_text",
-                     "accept", "reject", "travel", "off_topic", "weather", "trend"}
+                     "accept", "reject", "travel", "off_topic", "weather", "trend",
+                     "augment", "lock"}
+
+# 槽位白名单：模型输出只保留这些键，且做类型/长度收敛，防止脏数据进路由层
+_SLOT_STR_KEYS = ("target_ref", "unresolved_ref", "to_ref", "color")
+_SLOT_INT_KEYS = ("index", "days")
 
 
-def classify(text: str, timeout: float | None = None) -> dict[str, str] | None:
-    """一次 LLM 调用判「域 + 意图」。返回 {"domain": "in|out", "intent": 标签}。
+def _parse_slots(raw: Any) -> dict[str, Any]:
+    """把模型输出的 slots 收敛到白名单，类型不对的丢弃。"""
+    slots: dict[str, Any] = {}
+    if not isinstance(raw, dict):
+        return slots
+    for key in _SLOT_STR_KEYS:
+        val = raw.get(key)
+        if isinstance(val, (str, int, float)):
+            text = str(val).strip()[:40]
+            if text and text.lower() not in ("null", "none", "无"):
+                slots[key] = text
+    for key in _SLOT_INT_KEYS:
+        val = raw.get(key)
+        if isinstance(val, bool):
+            continue
+        if isinstance(val, int):
+            num = val
+        elif isinstance(val, str) and val.strip().isdigit():
+            num = int(val.strip())
+        else:
+            continue
+        if key == "index" and 1 <= num <= 3:
+            slots[key] = num
+        elif key == "days" and 1 <= num <= 14:
+            slots[key] = num
+    city = raw.get("city")
+    if isinstance(city, str) and city.strip():
+        slots["city"] = city.strip()[:20]
+    return slots
 
+
+def classify(text: str, timeout: float | None = None,
+             context: str | None = None) -> dict[str, Any] | None:
+    """一次 LLM 调用判「域 + 意图 + 槽位」。
+
+    返回 {"domain": "in|out", "intent": 标签, "slots": {...}}。
+    context 为当前方案单品清单，用于指代消解（「那顶黑的」→方案里的真实单品）。
     无 key / 失败返回 None，由上层退回本地规则。这是主裁决，优先级高于本地词表。
     """
     key, base_url, model = _chat_cfg()
     if not key or not text:
         return None
+    user_msg = text[:300]
+    if context:
+        user_msg = f"【当前方案单品】\n{context[:800]}\n\n【用户这句话】\n{user_msg}"
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": _CLASSIFY_SYSTEM},
-            {"role": "user", "content": text[:300]},
+            {"role": "user", "content": user_msg},
         ],
         "temperature": 0,
-        "max_tokens": 64,
+        "max_tokens": 192,
         **_THINK_OFF,
     }
     try:
@@ -321,11 +426,12 @@ def classify(text: str, timeout: float | None = None) -> dict[str, str] | None:
         intent = str(obj.get("intent", "")).strip().lower()
         if intent not in _CLASSIFY_ALLOWED:
             return None
+        slots = _parse_slots(obj.get("slots"))
         if domain == "out":
-            intent = "off_topic"
+            intent, slots = "off_topic", {}
         elif domain != "in":
             return None
-        return {"domain": domain, "intent": intent}
+        return {"domain": domain, "intent": intent, "slots": slots}
     except Exception:
         return None
 
@@ -425,7 +531,10 @@ _REPLY_SYSTEM = (
     "说明配哪套、为什么配；没给配饰清单时不要凭空编造具体单品；\n"
     "4. 只使用给出的单品，不要编造衣橱里没有的衣物；\n"
     "5. 用自然、有温度的口语，分 2-4 句，总长 150 字以内；不要罗列编号清单，"
-    "具体单品清单由界面卡片展示，文字讲清「思路+理由+配饰建议」。"
+    "具体单品清单由界面卡片展示，文字讲清「思路+理由+配饰建议」。\n"
+    "6. 不许声称动作：不要说「已换成X」「我给你换了X」「已添加X」「已经去掉X」。"
+    "卡片就是本轮最终结果，文字只解释为什么这样搭。"
+    "如果用户要求换某件而卡片里没有，直说没找到，不要假装换过。"
 )
 
 
@@ -445,11 +554,29 @@ def _build_reply_prompt(user_text: str, weather: dict, outfits: list[dict],
         )
     elif w.get("city") or w.get("temp") is not None:
         wl = f"当前天气：{w.get('city', '')} {w.get('temp', '')}°C"
+        # 2026-11-30：早晚温差必须进 prompt。实测「代表 22.5℃、最低 12℃」
+        # 时，回复只说 22.5℃ 会让用户误以为吊带合理；这里显式点明区间。
+        tmin, tmax = w.get("temp_min"), w.get("temp_max")
+        if tmin is not None and tmax is not None:
+            wl += f"（最低 {tmin}°C ~ 最高 {tmax}°C）"
+        elif tmin is not None:
+            wl += f"（最低 {tmin}°C）"
         if w.get("rain") and w.get("rain") != "未知":
             wl += f" {w['rain']}"
         if w.get("rain_probability") is not None:
             wl += f"（降雨概率 {w['rain_probability']}%）"
         lines.append(wl.strip())
+
+    # 与引擎硬规则同口径的答复约束：只约束「说什么」，不负责生成搭配。
+    # 搭配由 engine 枚举过滤产生；这里防止模型在文案里反过来推荐被规则拦掉的单品。
+    _t_low = w.get("temp_min") if w.get("temp_min") is not None else (
+        w.get("travel", {}).get("temp_min") if isinstance(w.get("travel"), dict) else None)
+    if _t_low is not None:
+        lines.append(
+            f"答复约束：最低温 {_t_low}°C，禁止把吊带、背心、短裤、凉鞋说成适合今天；"
+            "最低温≤10°C 时短袖也不适合；若提到外套，必须同时提到内搭。"
+            "丝巾是装饰配饰，不算保暖。"
+        )
 
     if accessories:
         lines.append("衣橱里可用的配饰：" + "、".join(accessories))
@@ -469,6 +596,15 @@ def _build_reply_prompt(user_text: str, weather: dict, outfits: list[dict],
             line += "；要点：" + "、".join(str(p) for p in points[:3])
         lines.append(line)
 
+    # 文案必须与返回的方案一致：用户说「换成靴子」但引擎没真换时，
+    # 模型容易顺着话头说「换成靴子没问题」，造成说的和卡片不一致。
+    lines.append(
+        "严格约束：你只能在回复里描述上面「方案N」实际列出的单品，"
+        "不得声称已替换／已添加某件并未出现在方案里的衣物。"
+        "如果用户要求换/加某件单品，而方案里没有这件，"
+        "就如实说明「这次没能按你的要求换到（衣橱里暂时没有合适的），下面是重新搭的方案」，"
+        "绝对不要说「已换成X」「换成X没问题」。"
+    )
     lines.append("请用一两句自然的话回应用户。")
     return "\n".join(lines)
 
@@ -612,27 +748,151 @@ def trend(query: str, history: list[dict[str, Any]] | None = None,
         return None
 
 
+def inspo_zh(title: str, tags: list[str] | None, source: str = "",
+             timeout: float | None = None) -> dict[str, str] | None:
+    """把英文资讯标题改写成中文趋势主题 + 一句穿搭解读。
+
+    用于首页「时尚资讯」板块。不直译英文八卦标题，只把 tags 当素材，
+    围绕「这季穿什么」写。失败返回 None，由调用方降级显示标签。
+    生成结果写回 FashionInspo 缓存，一条只生成一次。
+    """
+    key, base_url, model = _chat_cfg()
+    if not key:
+        return None
+    system = (
+        "你是中文穿搭趋势编辑，正在把一条英文时尚资讯改写成给用户看的中文趋势卡片。\n"
+        "要求：\n"
+        "1. 不要直译英文标题，不要出现明星名、品牌活动、晚宴、红毯等八卦信息；\n"
+        "2. 只根据给出的中文标签，写一条用户能照着穿的趋势主题，8-14 个汉字；\n"
+        "3. 再写一句穿搭解读，25-45 字，讲清「这季穿什么/怎么搭」，具体可执行；\n"
+        "4. 只输出 JSON：{\"title\":\"...\",\"summary\":\"...\"}，不要 markdown、不要解释；\n"
+        "5. 内容必须和标签一致，标签没提到的颜色/品类不要编造。"
+    )
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": "标签：" + "、".join(tags or []) + "\n来源：" + source},
+        ],
+        "temperature": 0.4,
+        "max_tokens": 160,
+        **_THINK_OFF,
+    }
+    try:
+        data = _post_json(_chat_url(base_url), headers=_chat_headers(key),
+                          payload=payload, timeout=timeout or min(config.LLM_TIMEOUT, 12))
+        raw = (data["choices"][0]["message"].get("content") or "").strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`").strip()
+            if raw.lower().startswith("json"):
+                raw = raw[4:].strip()
+        obj = json.loads(raw)
+        t = str(obj.get("title") or "").strip()[:24]
+        s = str(obj.get("summary") or "").strip()[:90]
+        return {"title": t, "summary": s} if t and s else None
+    except Exception:
+        return None
+
+
+def inspo_detail(raw_title: str, raw_summary: str, source: str,
+                 tags: list[str] | None = None, timeout: float | None = None) -> dict | None:
+    """把一条真实资讯改写成「中文主题 + 看点 + 三段图文详解」。
+
+    与 inspo_zh 的区别：这里把原文标题/摘要当素材喂给模型，所以能讲具体
+    （哪件单品、什么配色、什么版型），而不是只靠标签拼泛泛的趋势话术。
+    明星八卦、品牌诉讼、打折促销只作为背景，不写进成品。
+
+    返回 {"title","summary","detail":[{"label","text"}, ...]}，失败返回 None。
+    """
+    key, base_url, model = _chat_cfg()
+    if not key:
+        return None
+    system = (
+        "你是中文穿搭审美编辑，正在把一条时尚资讯改写成「每日一条」的审美积累卡片。\n"
+        "读者不会点开原文，你写的这段就是他的全部收获，所以必须具体、有画面、能照着理解。\n"
+        "要求：\n"
+        "1. 只写原文里真实出现的单品、颜色、面料、版型、搭配方式；原文没写的不要编造。\n"
+        "2. 不写明星姓名、八卦、品牌诉讼/财报、打折促销、秀场致辞；这些只当背景，不进成品。\n"
+        "3. title：8-16 个汉字，点明具体对象，例如「酒红针织配深蓝直筒裤的秋日配色」，"
+        "不要写「本季潮流趋势」这种空话。\n"
+        "4. summary：30-50 字，一句话讲清这条资讯到底在讲什么。\n"
+        "5. detail 固定三段，label 依次为「看点」「美学逻辑」「借鉴方式」，"
+        "每段 50-80 字，写得丰富具体：看点写清具体单品、颜色、版型与整体效果；"
+        "美学逻辑讲透为什么好看（配色比例/版型对比/材质层次/视觉重心），给出可感知的画面；"
+        "借鉴方式给普通人可照做的步骤，写清选什么、怎么配、注意什么。"
+        "每段内部信息不重复，不要空话套话。\n"
+        "6. 三段之间不要重复同一句话，不要罗列编号，不要输出 markdown，全部用中文。\n"
+        '7. 只输出 JSON：{"title":"...","summary":"...","detail":['
+        '{"label":"看点","text":"..."},{"label":"美学逻辑","text":"..."},'
+        '{"label":"借鉴方式","text":"..."}]}'
+    )
+    user = (
+        "来源：" + (source or "") + "\n"
+        "原文标题：" + (raw_title or "")[:240] + "\n"
+        "原文摘要：" + (raw_summary or "")[:600] + "\n"
+        "已识别标签：" + "、".join((tags or [])[:12])
+    )
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0.4,
+        "max_tokens": 700,
+        **_THINK_OFF,
+    }
+    try:
+        data = _post_json(_chat_url(base_url), headers=_chat_headers(key),
+                          payload=payload, timeout=timeout or min(config.LLM_TIMEOUT, 25))
+        raw = (data["choices"][0]["message"].get("content") or "").strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`").strip()
+            if raw.lower().startswith("json"):
+                raw = raw[4:].strip()
+        obj = json.loads(raw)
+        title = str(obj.get("title") or "").strip()[:30]
+        summary = str(obj.get("summary") or "").strip()[:120]
+        detail = []
+        for d in (obj.get("detail") or [])[:3]:
+            if not isinstance(d, dict):
+                continue
+            label = str(d.get("label") or "").strip()[:8]
+            text = str(d.get("text") or "").strip()[:200]
+            if label and text:
+                detail.append({"label": label, "text": text})
+        return {"title": title, "summary": summary, "detail": detail} if title and summary else None
+    except Exception:
+        return None
+
+
 def reply(user_text: str, weather: dict, outfits: list[dict], timeout: float | None = None,
           history: list[dict[str, Any]] | None = None,
-          accessories: list[str] | None = None) -> str | None:
+          accessories: list[str] | None = None,
+          action_facts: str = "") -> str | None:
     """让大模型针对本轮方案生成自然语言回复。失败或无 Key 时返回 None。
 
     history 只需带上一轮，用于「换成裙子」这类追问不丢失前文语境。
     accessories 为衣橱可用的配饰单品名，用于在回答「配饰怎么搭」时给具体建议。
+    action_facts 为本轮真实执行结果（如「把A换成B」），没有就不允许文案声称动作。
     """
     key, base_url, model = _chat_cfg()
     if not key:
         return None
 
     timeout = timeout or config.LLM_TIMEOUT
+    prompt = _build_reply_prompt(
+        _with_history(user_text, history[-2:] if history else None), weather, outfits, accessories)
+    if action_facts:
+        prompt += f"\n【本轮实际执行的事实，只能据此描述，不许夸大】\n{action_facts}"
+    else:
+        prompt += "\n本轮没有执行任何替换/添加动作，文字里不许出现「已换成/已添加/已去掉」。"
 
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": _REPLY_SYSTEM},
-            {"role": "user", "content": _build_reply_prompt(
-                _with_history(user_text, history[-2:] if history else None), weather, outfits,
-                accessories)},
+            {"role": "user", "content": prompt},
         ],
         "temperature": 0.7,
         "max_tokens": 400,
@@ -647,6 +907,69 @@ def reply(user_text: str, weather: dict, outfits: list[dict], timeout: float | N
             timeout=timeout,
         )
         text = data["choices"][0]["message"]["content"]
-        return text.strip() or None
+        text = text.strip() or None
+        if not text:
+            return None
+        # 两道护栏：①没有执行事实就不许声称动作；②声称的单品必须在方案里
+        if not action_facts and _unsupported_action_claim(text):
+            return None
+        if _claim_swap_not_in_outfits(text, outfits):
+            return None
+        return text
     except Exception:
         return None
+
+
+# 完成态动作声称：没有 action_facts 佐证时一律判幻觉，回退模板。
+# 只拦「已/已经/给你/换了/换成了」这类明确声称做过的说法，不拦「建议换成X」。
+_ACTION_CLAIM_RE = re.compile(
+    r"(?:已经|已|给你|帮你)(?:把[^，。；]{0,12})?(?:换成|换掉|换为|改成|改为|添加|加了|加上|去掉|拿掉)"
+    r"|(?:换了|换成了|改成了|添加到|添加了|去掉了|拿掉了)"
+)
+
+
+def _unsupported_action_claim(text: str) -> bool:
+    return bool(_ACTION_CLAIM_RE.search(text or ""))
+
+
+# 文案后处理：识别「换成/换成了/已换成 + 单品」的声称，若该单品
+# 并不在任何一套方案里，判为幻觉，回退到本地模板（由调用方生成）。
+_SWAP_CLAIM_RE = re.compile(r"(?:已换成|换成了|换成|换为|改成了|改成|添加了|添加)([\u4e00-\u9fa5A-Za-z0-9]{1,8})")
+# 语气/非单品尾词：从捕获串尾部剥掉，避免「皮鞋了」「靴子没」被当成单品名
+_CLAIM_TAIL = ("没问题", "不会", "挺好", "很好", "可以", "不错", "了", "吧", "呢", "啊", "哦", "没", "的")
+
+
+def _claim_swap_not_in_outfits(text: str, outfits: list[dict]) -> bool:
+    if not outfits:
+        return True
+    names = [
+        str(it.get("name") or "").strip()
+        for o in outfits for it in (o.get("items") or [])
+        if str(it.get("name") or "").strip()
+    ]
+    # 方案里出现过的品类/材质关键词（如「棕色短靴」→「靴」）
+    name_chars = set("".join(names))
+
+    def _claimed_ok(claimed: str) -> bool:
+        s = claimed
+        changed = True
+        while changed and s:
+            changed = False
+            for tail in _CLAIM_TAIL:
+                if s.endswith(tail) and len(s) > len(tail):
+                    s = s[:-len(tail)]
+                    changed = True
+                    break
+        if len(s) < 2:
+            return True  # 剥完剩一个字，无法判定，不拦
+        if s in names:
+            return True
+        # 逐字查：声称的衣物词只要有 2 个以上汉字在方案单品里出现过，就算对得上
+        # （「靴子」→ 方案有「短靴」→「靴」命中；「皮鞋」本身命中）
+        hits = sum(1 for ch in s if ch in name_chars)
+        return hits >= 2
+
+    for m in _SWAP_CLAIM_RE.finditer(text):
+        if not _claimed_ok(m.group(1)):
+            return True  # 声称换了某件，但方案里找不到 → 幻觉
+    return False

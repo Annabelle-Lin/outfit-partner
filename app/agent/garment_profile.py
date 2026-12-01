@@ -15,6 +15,8 @@
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 # ---------------------------------------------------------------- 品类归一
 
 CATEGORY_ALIASES = {
@@ -39,6 +41,7 @@ CATEGORY_ALIASES = {
 SEASON_ALIASES: dict[str, str] = {}
 
 
+@lru_cache(maxsize=512)
 def normalize_category(value: str | None) -> str:
     if not value:
         return "上装"
@@ -236,6 +239,7 @@ def _meta_aliases() -> dict[str, str]:
     return _SUB_ALIAS_CACHE
 
 
+@lru_cache(maxsize=512)
 def _norm_sub(value) -> str:
     """子品类别名归一：短袖/T恤、阔腿裤/长裤 视为同一属性值。"""
     text = str(value or "").strip()
@@ -272,6 +276,7 @@ def _meta_seasons() -> list[str]:
     return [str(s) for s in seasons] or ["春秋", "春", "夏", "秋", "冬", "四季"]
 
 
+@lru_cache(maxsize=512)
 def normalize_fabric(value) -> str:
     """面料归一到 meta.fabric 枚举：羊毛→毛、涤纶→化纤、纯棉→棉。
 
@@ -397,6 +402,7 @@ _COLOR_ALIASES = {
 }
 
 
+@lru_cache(maxsize=512)
 def normalize_color(value) -> str:
     """颜色别名归一到前端色板主色；未收录的原样保留（不臆造映射）。"""
     text = str(value or "").strip()

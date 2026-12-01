@@ -248,3 +248,36 @@ def effective_profile(profile: dict, now: datetime | None = None) -> dict:
         if vals:
             out[dim] = vals
     return out
+
+
+def recommendation_profile(profile: dict, styles: list[str] | None,
+                           closet: list[dict] | None) -> tuple[dict, str]:
+    """返回推荐可用画像及其来源。
+
+    有反馈画像时绝不混入推测；新用户则从主动填写的风格和已录入衣物中
+    提取低置信度信号。低置信度权重最高 1.5，低于正式反馈的生效门槛，
+    因而只用于温和地打破同分搭配，不会替用户做强判断。
+    """
+    learned = effective_profile(profile or {})
+    if learned:
+        return learned, "feedback"
+
+    out: dict[str, dict[str, float]] = {}
+    for style in styles or []:
+        value = str(style or "").strip()
+        if value:
+            out.setdefault("style", {})[value] = 1.5
+
+    # 衣橱中重复出现的属性才作为弱信号；单件衣物不代表偏好。
+    # 逐件统计以保留频次：profile_attrs 返回集合，对整套去重会丢失重复信号。
+    counts: dict[str, int] = {}
+    for item in closet or []:
+        for attr in profile_attrs([item]):
+            counts[attr] = counts.get(attr, 0) + 1
+    for attr, count in counts.items():
+        if count < 2:
+            continue
+        dim, _, value = attr.partition(":")
+        if dim in PROFILE_DIMS and value:
+            out.setdefault(dim, {}).setdefault(value, min(1.2, 0.6 + 0.3 * count))
+    return out, "cold_start" if out else "none"
