@@ -57,15 +57,15 @@ class User(Base):
     gender = Column(String, default="")
     styles = Column(JSON, default=list)
 
-    # 长期偏好 1-10（兼容旧接口，保留不动）
+    # 长期偏好 1-10
     pref_color = Column(Integer, default=5)
     pref_style = Column(Integer, default=5)
     pref_comfort = Column(Integer, default=5)
     pref_occasion = Column(Integer, default=5)
     pref_fabric = Column(Integer, default=5)
 
-    # 动态画像（2026-11-24）：属性值权重表，支持可增可减 + 时间衰减。
-    # 结构：{"color": {"蓝": {"w": 3, "last": "2026-11-24T..."}, ...}, ...}
+    # 动态用户画像（2026-11-24）： festivals / occasions / fabric 等多项偏好，
+    # 由反馈递进更新并带时间衰减；chat.py / feedback.py 依赖此字段。
     profile_prefs = Column(JSON, default=dict)
 
     created_at = Column(DateTime, default=datetime.utcnow)
