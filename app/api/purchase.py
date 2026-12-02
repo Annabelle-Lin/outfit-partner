@@ -45,7 +45,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app import schemas, utils
-from app.agent.engine import RecommendContext
+from app.agent.engine import RecommendContext, outfit_core_signature
 from app.agent.garment_profile import (
     duplicate_analysis,
     effective_season,
@@ -427,6 +427,9 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
     occasion = (target.get("occasion") or ["通勤"])[0] or "通勤"
 
     engine = request.app.state.engine
+    recommendation_profile, profile_source = utils.recommendation_profile(
+        user.profile_prefs or {}, user.styles or [], closet
+    )
     ctx = RecommendContext(
         user_id=req.user_id,
         occasion=occasion,
@@ -443,7 +446,8 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
             "occasion": user.pref_occasion,
             "fabric": user.pref_fabric,
         },
-        user_profile=utils.effective_profile(user.profile_prefs or {}),
+        user_profile=recommendation_profile,
+        profile_source=profile_source,
     )
 
     # 枚举 + 硬过滤（与推荐链路同一套规则），再按「是否包含目标单品」分离
@@ -553,6 +557,22 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
                     wardrobe_gap.append(f"{label}（{t_season}季可穿）")
                     break  # 报最关键的一个缺口即可，避免堆砌
 
+    # 购前价值不仅看「能否搭」，也看新增的搭配骨架、覆盖的场景和替代风险。
+    target_cores = {outfit_core_signature(o) for o in with_target}
+    existing_cores = {outfit_core_signature(o) for o in closet_only}
+    new_core_count = len(target_cores - existing_cores)
+    partner_categories = sorted({
+        normalize_category(it.get("category")) for o in with_target for it in o["items"]
+        if it.get("item_id") != TARGET_ID
+    })
+    coverage = {
+        "new_outfit_cores": new_core_count,
+        "partner_categories": partner_categories,
+        "partner_category_count": len(partner_categories),
+        "replacement_risk": "高" if duplicate["score"] >= 0.7 else ("中" if duplicate["score"] >= 0.5 else "低"),
+        "profile_source": profile_source,
+    }
+
     suggestion_level, suggestion = _suggestion(
         duplicate,
         matchable_count,
@@ -618,6 +638,7 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
         "occasion": occasion,
         "target_check": self_check,
         "wardrobe_gap": wardrobe_gap,
+        "outfit_increment": coverage,
         "best_matches": best_matches,
         "rules_basis": {
             "duplicate": "K-ALG-05 Jaccard；≥0.7 高度重复，0.5~0.7 部分重复，<0.5 可新增",

@@ -147,6 +147,11 @@ class WeatherInfo(BaseModel):
     city: str
     # 允许为空：前端拿不到真实天气时不传天气，由后端按常用城市自行获取
     temp: float | None = None
+    # 2026-11-30：最低/最高温必须独立进链路。只用代表温度会漏掉早晚温差，
+    # 实测「代表 22.5℃ 但最低 12℃」时吊带+围巾穿过了全部过滤。
+    # 缺省为 None：拿不到就不启用低温规则，不猜一个值误导穿搭。
+    temp_min: float | None = None
+    temp_max: float | None = None
     rain: str = "未知"
     # 降雨概率（0-100），来自天气接口，用于判断是否需要避雨鞋履
     rain_probability: float | None = None
@@ -164,6 +169,9 @@ class ChatSessionCreate(BaseModel):
     occasion: str = ""
     weather: WeatherInfo | None = None
     temp_pref: TempPref | None = None
+    # 推荐场景：home=首页今日穿搭（只受天气驱动、完全不带场合）；
+    # chat/空=AI 对话推荐（场合 + 天气共同作用）。默认空保持旧行为。
+    scene: str = ""
 
 
 class ReasonPoint(BaseModel):

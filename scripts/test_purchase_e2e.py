@@ -206,5 +206,25 @@ chk("F1 空衣橱→专门文案 + 谨慎购买",
     "还没有衣物" in re["suggestion"] and re["suggestion_level"] == "谨慎购买",
     f"level={re['suggestion_level']} | {re['suggestion'][:40]}")
 
+print("== G 购前增量字段 outfit_increment（2026-11-24 新增）==")
+inc_r = r.get("outfit_increment") or {}
+inc_r4 = r4.get("outfit_increment") or {}
+chk("G1 字段存在且结构完整",
+    all(k in inc_r for k in ("new_outfit_cores", "partner_categories",
+                             "partner_category_count", "replacement_risk", "profile_source")),
+    f"keys={sorted(inc_r)}")
+chk("G2 新品类数与列表长度一致",
+    inc_r4.get("partner_category_count") == len(inc_r4.get("partner_categories", [])),
+    f"count={inc_r4.get('partner_category_count')} list={inc_r4.get('partner_categories')}")
+chk("G3 真同款→替代风险高",
+    inc_r.get("replacement_risk") == "高" and r["duplicate_score"] >= 0.7,
+    f"risk={inc_r.get('replacement_risk')} dup={r['duplicate_score']}")
+chk("G4 差异款→替代风险低",
+    inc_r4.get("replacement_risk") == "低" and r4["duplicate_score"] < 0.5,
+    f"risk={inc_r4.get('replacement_risk')} dup={r4['duplicate_score']}")
+chk("G5 画像来源字段合法",
+    inc_r.get("profile_source") in ("none", "cold_start", "feedback"),
+    f"source={inc_r.get('profile_source')}")
+
 print(f"\n==== 汇总: PASS={PASS} FAIL={FAIL} ====")
 sys.exit(0 if FAIL == 0 else 1)

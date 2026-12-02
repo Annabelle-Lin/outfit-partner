@@ -7,11 +7,16 @@ GET  /chat/{session_id}           获取会话状态
 POST /chat/{session_id}/end       结束会话
 """
 import json
+import logging
 import re
+import threading
+import time
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from sqlalchemy import null as sql_null
 from sqlalchemy.orm import Session
 
 from app import config, schemas, security, utils
@@ -19,7 +24,7 @@ from app.agent.engine import RecommendContext, outfit_core_signature
 from app.api.weather import _fetch_weather, _fetch_forecast, forecast_summary, _CITY_COORDS, _geocode_city
 from app.agent.kb import KnowledgeIndex
 from app.agent.llm import (ask, classify_intent, check_domain, classify, weather_reply,
-                           reply as llm_reply, trend as llm_trend)
+                           reply as llm_reply, trend as llm_trend, normalize_answer_text)
 from app.api import ok
 from app.db import (ChatMessage, ChatSession, ClothingItem, FashionInspo,
                     OutfitRecord, User, get_db)
@@ -54,6 +59,37 @@ def _message_outfits(m: ChatMessage) -> list:
     return [by_id.get(str(x), {"outfit_id": str(x)}) for x in ids]
 
 
+# 按钮型操作（首轮推荐、换一批等）没有自由文本输入，早期版本落库时
+# content 直接写成了空串，历史回放里右侧气泡一片空白，用户看不到自己
+# 当时点了什么。展示层统一按 action 兜底一句人话；不改变 text_now 的
+# 意图识别口径，避免影响推荐/澄清逻辑。
+_USER_ACTION_LABELS = {
+    "recommend": "给我推荐一套穿搭",
+    "reject": "换一批",
+    "lock": "锁定这套",
+    "augment": "加一件配饰",
+    "refine": "换掉这件",
+    "compare": "对比一下",
+    "weather": "今天天气怎么样",
+    "trend": "最近流行什么",
+}
+
+
+def _user_display_content(m: ChatMessage) -> str:
+    """用户气泡的展示文案：原话优先，缺失时按 action / display_text 兜底。"""
+    text = (m.content or "").strip()
+    if text:
+        return text
+    if m.role != "user":
+        return ""
+    payload = m.payload
+    if isinstance(payload, dict):
+        shown = (payload.get("display_text") or "").strip()
+        if shown:
+            return shown
+    return _USER_ACTION_LABELS.get((m.action or "").strip(), "发起了一次操作")
+
+
 def _session_to_response(session: ChatSession) -> dict:
     return {
         "session_id": session.session_id,
@@ -77,7 +113,7 @@ def _session_to_response(session: ChatSession) -> dict:
             {
                 "role": m.role,
                 "action": m.action,
-                "content": m.content,
+                "content": _user_display_content(m),
                 "outfits": _message_outfits(m),
                 "images": (m.payload or {}).get("images", []) if m.action == "trend" else [],
                 "timestamp": m.created_at.isoformat(),
@@ -99,7 +135,7 @@ def _session_brief(s: ChatSession) -> dict:
         "weather": {"city": s.weather_city, "temp": s.weather_temp, "rain": s.weather_rain},
         "remaining_count": s.remaining_count,
         "message_count": len(s.messages),
-        "last_message": ((last.content or "")[:60] if last else ""),
+        "last_message": (_user_display_content(last)[:60] if last else ""),
         "last_role": (last.role if last else ""),
         "created_at": s.created_at.isoformat() if s.created_at else None,
         "updated_at": s.updated_at.isoformat() if s.updated_at else None,
@@ -656,6 +692,150 @@ def _has_strong_domain_signal(text: str) -> bool:
         return True
     return False
 
+
+# ==========================================================================
+# 意图路由三层门控（2026-12-02 Vivian 拍板）
+# 设计原则：
+#   L1 只负责「保守取消短路」，不承担最终语义判断（中文省略/倒装多，宾语窗口
+#      只做负向信号）；最终语义始终由结构化分类器（LLM + 本地窄修正）裁决。
+#   L2 是高精度本地规则层，只认明确表达；模糊表达一律回退 LLM，不试图覆盖开放集。
+#   L3 = L1 + L2 + 「服饰/衣橱实体 AND 搭配诉求」双成立，才允许免 LLM 短路。
+# 所有新常量独立定义，绝不修改 _STRONG_DOMAIN_ENTITIES / _has_strong_domain_signal
+# 的既有语义（它们被 refine/lock/意图兜底三处复用，改了会炸已过门禁的用例）。
+# ==========================================================================
+
+# 只给门控层用的扩展实体表（旧表不含「大衣/半身裙/乐福鞋」等常见具体款）
+_GATE_DOMAIN_ENTITIES = _STRONG_DOMAIN_ENTITIES + (
+    "大衣", "半身裙", "西裤", "休闲裤", "阔腿裤", "乐福鞋", "托特包", "棒球帽",
+    "针织围巾", "运动服", "羽绒服", "衬衫", "Polo衫", "polo衫", "配饰",
+)
+
+# L1-a 第三方对象：衣橱只属于当前用户，不得替他人生成个性化搭配
+_THIRD_PARTY_WORDS = (
+    "男朋友", "女朋友", "男友", "女友", "朋友", "同事", "同学", "室友",
+    "孩子", "儿子", "女儿", "家人", "爸爸", "妈妈", "父亲", "母亲", "妈", "爸",
+    "老公", "老婆", "对象", "别人", "对方", "老师", "老板", "领导",
+)
+_SELF_ONLY_WORDS = ("我自己", "本人", "咱自己", "自己穿")
+# 学习/请教类咨询合法（「我想学怎么给女朋友搭衣服」），不当成物件请求硬拦
+_THIRD_PARTY_LEARN_HINTS = ("怎么给", "如何给", "学给", "教我给", "怎么帮", "如何帮", "能不能给")
+_THIRD_PARTY_OUTFIT_ACTS = ("搭配", "搭一套", "搭个", "配一套", "来一套", "推荐一套",
+                            "穿什么", "穿啥", "着装", "衣服", "穿搭")
+
+# L1-b 非服饰宾语：动作短语后 1–6 字窗口内无任何服饰实体 → 保守取消短路
+_NON_CLOTHING_OBJECT_PAT = re.compile(
+    r"(?:搭配|搭一套|搭个|配一套|来一套|推荐一套|推荐几套)"
+    r"(?:一套|一件|一杯|一份|一个|几套)?\s*([\u4e00-\u9fa5A-Za-z]{1,6})"
+)
+_WHAT_OBJECTS = ("什么", "啥", "哪", "哪个", "哪些")
+# 量词不是宾语：「衣橱里搭一套」后面没有宾语，不能当非服饰宾语误拦
+_QUANTIFIER_OBJECTS = ("一套", "一件", "一杯", "一份", "一个", "几套", "一双", "一条", "一件衣服")
+
+# L1-c 引用/文学片段：无疑问、无指令、无服饰实体，且有句读节奏
+_QUOTE_PUNCT = ("，", ",", "。", "；", ";")
+
+# L2 选款咨询判据（高精度，模糊表达不覆盖）
+_SELECTION_HINTS = (
+    "适合穿什么", "适合什么", "什么版型", "什么长度", "怎么选", "如何选",
+    "选什么", "挑什么", "适合我", "适不适合", "哪种适合", "个子", "身材",
+    "显高", "显瘦", "版型", "肩线",
+)
+_OUTFIT_DEMAND_HINTS = (
+    "搭一套", "搭配一套", "配一套", "来一套", "帮我搭", "给我搭",
+    "推荐一套", "推荐几套", "换一批", "穿什么", "穿啥", "怎么穿", "怎么搭",
+)
+_FULL_OUTFIT_HINTS = ("搭一套", "搭配一套", "配一套", "推荐一套", "推荐几套", "来一套")
+
+
+def _detect_third_party(text: str) -> str | None:
+    """是否已明确表达「替第三方搭配」。返回第三方称谓，非此类请求返回 None。
+
+    注意「我想学怎么给女朋友搭衣服」是知识咨询，不是要求用当前衣橱替对方搭，
+    这里主动放掉，交回 LLM 裁决，避免误伤合法提问。
+    """
+    t = (text or "").strip()
+    if not t:
+        return None
+    if any(h in t for h in _THIRD_PARTY_LEARN_HINTS) or any(w in t for w in _SELF_ONLY_WORDS):
+        return None
+    hits = [w for w in _THIRD_PARTY_WORDS if w in t]
+    # 单字代词只在「给/帮/替/为他」结构里算第三方，避免「其他」误伤
+    if re.search(r"(?:给|帮|替|为)(他|她)", t):
+        hits.append("他/她")
+    if not hits:
+        return None
+    if not any(a in t for a in _THIRD_PARTY_OUTFIT_ACTS):
+        return None
+    return max(hits, key=len)
+
+
+def _has_non_clothing_object(text: str) -> bool:
+    """保守信号：动作后的宾语窗口没有任何服饰实体，且宾语不是疑问代词。
+
+    中文短句省略/修饰语多，本函数只用于「取消短路」，绝不直接判 off_topic；
+    最终语义由 _judge / _classify_verdict 收口。
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    for m in _NON_CLOTHING_OBJECT_PAT.finditer(t):
+        obj = m.group(1)
+        if obj in _QUANTIFIER_OBJECTS:
+            continue
+        if any(w in obj for w in _WHAT_OBJECTS):
+            continue
+        if any(w in obj for w in _GATE_DOMAIN_ENTITIES):
+            continue
+        tail = t[m.end():m.end() + 8]
+        if any(w in tail for w in _GATE_DOMAIN_ENTITIES):
+            continue
+        return True
+    return False
+
+
+def _is_quote_like(text: str) -> bool:
+    """歌词/诗句节奏：无穿搭诉求、无疑问、有句读，且不点名任何服饰实体。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if any(w in t for w in _RECOMMEND_WORDS) or "搭配" in t:
+        return False
+    if "?" in t or "？" in t or t.endswith(("吗", "呢", "吧")):
+        return False
+    if any(w in t for w in _GATE_DOMAIN_ENTITIES):
+        return False
+    return any(p in t for p in _QUOTE_PUNCT)
+
+
+def _gate_l1_safe(text: str) -> bool:
+    """L1 安全拦截：False = 取消快速短路，交回结构化分类器（不做终判）。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _detect_third_party(t) or _has_non_clothing_object(t) or _is_quote_like(t):
+        return False
+    return True
+
+
+def _gate_task_type(text: str) -> str:
+    """L2 高精度本地规则层：selection_advice / outfit_from_wardrobe / ''（回退 LLM）。
+
+    「适合穿什么版型」是咨询原则，「搭一套」是索取方案；单有动作词或单有实体
+    都不足以定性，避免本地规则越权覆盖开放表达。
+    """
+    t = (text or "").strip()
+    if not t:
+        return ""
+    has_entity = any(w in t for w in _GATE_DOMAIN_ENTITIES)
+    if not has_entity:
+        return ""
+    if any(h in t for h in _SELECTION_HINTS) and not any(h in t for h in _FULL_OUTFIT_HINTS):
+        return "selection_advice"
+    if any(h in t for h in _OUTFIT_DEMAND_HINTS):
+        return "outfit_from_wardrobe"
+    return ""
+
+
 # ---------- 与穿搭无关的问题：委婉拒答 ----------
 # 只列明显属于其他领域的词，避免误伤「吃完饭穿什么」这类仍要出方案的话。
 _OFF_TOPIC_WORDS = (
@@ -780,11 +960,22 @@ def _detect_other_name_call(text: str) -> bool:
     s = re.sub(r"[\s，,。！!？?~～、：:；;]", "", (text or "").strip())
     if not s or len(s) > 4 or s in _OTHER_NAME_SAFE:
         return False
+    # 「想去旅游」「看演唱会」是澄清卡场合选项，4 字以内且无穿搭词，
+    # 会被本函数误判成「喊别的名字」直接拒答（2026-11-30 审计实测）。
+    if _is_pure_travel_short(text):
+        return False
     if _preset_answer(s):
         return False
     if any(w in s for w in ("穿", "搭", "衣", "天气", "流行", "颜色", "风格")):
         return False
     if any(w in s for w in _TWEAK_SIGNALS):
+        return False
+    # 4 字以内的结构化短指令（「就第一套」「加个配饰」「换一批」）会被当成
+    # 喊别人名字直接拒答。本地已能确定性识别这些动作，一律放行（2026-12-01）。
+    if (_detect_refine(s) or _detect_add(s) or _detect_recolor(s)
+            or _is_bare_recommend(s) or _detect_lock(s)
+            or _detect_reject(s) or _extract_outfit_index(s) is not None
+            or s in ("就要这套", "就它", "好", "行", "可以")):
         return False
     return True
 
@@ -834,6 +1025,9 @@ def _domain_allows(text: str, use_llm: bool = True) -> bool | None:
     """
     t = (text or "").strip()
     if not t:
+        return True
+    # 裸「推荐」与换色调是明确在域动作，不能被 LLM 的域外判断带偏
+    if _is_bare_recommend(t) or _detect_recolor(t):
         return True
     # 1) LLM 主裁决（与 _classify_intent 共用同一次调用，靠 _judge 缓存）。
     #    use_llm=False 仅供离线回归用，跳过 LLM。
@@ -935,6 +1129,28 @@ def _weather_answer_text(query: str, session, user, passed_w=None,
             + f"。这个温度{hint}就舒服。要我按这个天气帮你搭一套吗？")
 
 # ---------- 旅游目的地场景 ----------
+# 旅游链路总时限：剩余时间向下传递给天气和文案模型，超时即模板化回复。
+# 诊断数据只写结构化日志，不写 session.constraints（那是业务状态）。
+_TRAVEL_TOTAL_BUDGET = 12.0
+_TRAVEL_FORECAST_BUDGET = 5.0
+
+
+def _diag_logger(name: str):
+    """独立诊断日志：自带 handler，确保分段计时真的落日志而不是被默认级别吞掉。"""
+    log = logging.getLogger(name)
+    log.setLevel(logging.INFO)
+    if not log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s %(message)s"))
+        log.addHandler(handler)
+        log.propagate = False
+    return log
+
+
+_TRAVEL_LOG = _diag_logger("wardrobe.chat.travel")
+_RECOMMEND_LOG = _diag_logger("wardrobe.chat.recommend")
+
 # 旅游语义词：出现这些且带「穿搭诉求」时判 travel，走目的地未来天气推荐。
 _TRAVEL_WORDS = ("旅游", "旅行", "出游", "去玩", "出去玩", "游玩", "出差", "度假",
                  "滑雪", "爬山", "徒步", "露营", "海边", "玩几天", "玩三天", "去...玩")
@@ -967,17 +1183,67 @@ def _extract_dest_city(text: str) -> str | None:
     return None
 
 
-def _extract_travel_days(text: str) -> int:
-    """从话里抽旅行天数；用于决定取未来几天预报，默认 3 天。"""
-    t = (text or "")
-    m = re.search(r"([1-9]|一|二|三|四|五|六|七)\s*天", t)
+# 出发日期偏移：与「持续天数」是两件事，不能混为一谈（2026-12-02 Vivian 纠偏）
+_DEPARTURE_OFFSETS = {
+    "今天": 0, "今日": 0, "明天": 1, "明日": 1, "后天": 2, "大后天": 3,
+}
+
+
+def _extract_departure_offset(text: str) -> int | None:
+    """出发日相对今天的偏移（0=今天，1=明天，2=后天）；没说日期返回 None。
+
+    「下周」不知道具体周几，不猜偏移；先匹配长词避免「后天」被「明天」类短词吃掉。
+    """
+    t = (text or "").strip()
+    if not t:
+        return None
+    for word in sorted(_DEPARTURE_OFFSETS, key=len, reverse=True):
+        if word in t:
+            return _DEPARTURE_OFFSETS[word]
+    m = re.search(r"([1-9]|一|二|三|四|五|六|七)\s*天后", t)
     if m:
-        return _ORDINAL.get(m.group(1), 3)
-    if "周末" in t:
-        return 2
+        return _ORDINAL.get(m.group(1), 1)
+    return None
+
+
+def _extract_travel_days(text: str) -> int:
+    """出差/旅行「持续天数」；未说明时给首日方案（1 天），不再默认聚合 3 天。
+
+    「一周/七天」要先于「周末」判定，否则「周末去厦门玩一周」会被截成 2 天。
+    「N天后」是出发偏移，不当持续天数。
+    """
+    t = (text or "")
     if "一周" in t or "七天" in t:
         return 7
-    return 3
+    m = re.search(r"([1-9]|一|二|三|四|五|六|七)\s*天(?!后)", t)
+    if m:
+        return _ORDINAL.get(m.group(1), 1)
+    if "周末" in t:
+        return 2
+    return 1
+
+
+# 天气取不到时的可解释季节估算（不是实时数据，文案必须标注来源）
+_SEASON_NORTH = {1: -5, 2: -2, 3: 6, 4: 14, 5: 20, 6: 25,
+                 7: 28, 8: 27, 9: 21, 10: 14, 11: 5, 12: -2}
+_SEASON_SOUTH = {1: 12, 2: 13, 3: 17, 4: 22, 5: 26, 6: 29,
+                 7: 31, 8: 31, 9: 28, 10: 24, 11: 19, 12: 14}
+
+
+def _season_estimate(city: str, offset: int = 0) -> dict:
+    """按目的月份与城市纬度估算代表温度；标明是估算而非实时预报。"""
+    date = datetime.now() + timedelta(days=max(0, int(offset or 0)))
+    month = date.month
+    coords = _CITY_COORDS.get(city)
+    north = bool(coords and len(coords) >= 1 and coords[0] >= 35)
+    rep = (_SEASON_NORTH if north else _SEASON_SOUTH).get(month, 20)
+    return {
+        "month": month,
+        "temp": float(rep),
+        "temp_min": float(rep - 5),
+        "temp_max": float(rep + 4),
+        "north": north,
+    }
 
 
 def _detect_travel(text: str) -> bool:
@@ -992,6 +1258,40 @@ def _detect_travel(text: str) -> bool:
     # 穿搭诉求：穿/搭/带什么衣服等；或本来就点到城市名
     has_outfit = any(w in t for w in ("穿", "搭", "衣服", "带什么", "着装", "什么好"))
     return has_outfit or _extract_dest_city(t) is not None
+
+
+def _is_pure_travel_short(text: str) -> bool:
+    """是否是「纯出行意图」的短句（澄清卡场合选项的兜底）。
+
+    背景：澄清卡把「旅游」作为场合选项之一，用户点选/口述「想去旅游」
+    「看演唱会」时，句子不含穿搭诉求也不含城市名，`_detect_travel` 判 False，
+    LLM 又因「旅游地/景点」等域外词表判 off_topic，导致能力内的场合被拒答。
+
+    这里用极窄白名单：整句去掉语气/标点后，必须是「旅游/旅行/出游/去玩」
+    这类纯出行词，或「看演唱会/看演出/参加婚礼」这类纯场合词，且**不得**
+    含任何攻略/推荐/怎么写等求内容信号（那些是真域外）。
+    """
+    t = (text or "").strip()
+    if not t or len(t) > 12:
+        return False
+    # 真域外求内容信号：先判，出现即不放行
+    if any(w in t for w in ("攻略", "推荐", "怎么写", "是什么", "哪里", "哪里好",
+                            "好玩", "景点", "酒店", "机票", "路线", "作文", "介绍")):
+        return False
+    stripped = re.sub(r"[，。！？~～\s·、,!?]", "", t)
+    # 核心出行/场合词：至少命中一个
+    pure = ("旅游", "旅行", "出游", "去玩", "出去玩", "玩几天", "度假",
+            "演唱会", "看演出", "演出", "婚礼", "出差", "见家长", "聚会", "逛街")
+    if not any(w in stripped for w in pure):
+        return False
+    # 逐词剥离：核心词 + 允许前缀/语气词之外若有残留实词，说明夹带其他诉求，不放行
+    allowed = pure + ("我想", "我要", "想去", "去", "看", "参加", "打算", "准备",
+                      "今天", "明天", "周末", "一下", "看看", "玩玩", "呀", "呢",
+                      "吧", "了", "啊", "哦")
+    rest = stripped
+    for w in sorted(allowed, key=len, reverse=True):
+        rest = rest.replace(w, "")
+    return rest == ""
 
 
 def _detect_reject(text: str) -> bool:
@@ -1021,11 +1321,23 @@ def _classify_intent_rules(text: str) -> str:
     if any(w in t for w in ("会怎样", "怎么样", "对比", "比较一下", "如果换", "换成")):
         if any(w in t for w in ("会怎样", "怎么样", "对比", "比较一下", "如果换")):
             return "compare"
+    # 三层门控的本地兜底（无 LLM 时也要生效）：对象归属 / 选款咨询 / 非服饰宾语
+    if _detect_third_party(t):
+        return "third_party_wardrobe"
+    if _gate_task_type(t) == "selection_advice":
+        return "selection_advice"
     if _detect_refine(t):
         return "refine"
     # 对话式锁定/追加：用户说「第1套不错」「加个配饰」时不该重新出三套
     if _detect_add(t):
         return "augment"
+    if _detect_recolor(t):
+        return "recolor"
+    # 非服饰宾语放在专门动作之后，避免「再加个配饰」被「配」字误伤
+    if _has_non_clothing_object(t):
+        return "off_topic"
+    if _is_bare_recommend(t):
+        return "recommend"
     if _detect_lock(t) and (_extract_outfit_index(t) is not None or _has_strong_domain_signal(t)):
         return "lock"
     # 旅游先于推荐：「去厦门玩3天穿什么」含「穿什么」，必须先被 travel 拿走
@@ -1052,76 +1364,148 @@ def _classify_intent_rules(text: str) -> str:
     return "recommend"
 
 
-@lru_cache(maxsize=512)
-def _judge(text: str) -> dict:
-    """统一裁决（LLM 主）：一次调用同时判「域 + 意图」，进程内缓存避免重复调用。
+def _fast_recommend(text: str) -> bool:
+    """本地安全短路：三层门控全部通过才跳过 LLM 意图裁决。
 
-    返回 {"domain": "in"|"out"|"unknown", "intent": 标签|None}。
-    LLM 不可用（无 key / 失败）时 domain=unknown，由调用方退回本地规则兜底。
-    这是现在唯一的「主裁决」——本地词表无权再前置放行，只能做事后窄修正。
+    准入（全部满足）：
+      L1 安全：第三方对象 / 非服饰宾语 / 引用片段 → 一律取消短路，交回分类器；
+      L2 任务类型必须是「要现有衣橱方案」，选款咨询与模糊表达都不放行；
+      L3 明确服饰/衣橱实体 AND 搭配诉求同时成立——单有「穿什么/搭一套」不放行。
+    另保留更专门意图（微调/锁定/资讯/天气/旅游/对比）与裸「推荐」按钮的历史口径。
+    历史教训：2026-11-18「搭配今天的菜谱」、2026-12-02「搭配一套煎饼/给男朋友搭」
+    都是被动作短语短路吃掉的，本函数宁可漏短路，不可误短路。
     """
     t = (text or "").strip()
     if not t:
-        return {"domain": "in", "intent": "free_text"}
-    verdict = classify(t)
-    if verdict is None:
-        return {"domain": "unknown", "intent": None}
+        return False
+    # 裸「推荐」是按钮式输入，界面没有推荐按钮，必须直接走推荐链路；
+    # 但「搭一套/来一套」单独出现没有实体证据，仍需过门控（2026-12-02 修正）。
+    if _is_bare_recommend(t) and not any(w in t for w in ("搭一套", "来一套")):
+        return True
+    if not _gate_l1_safe(t):
+        return False
+    if _gate_task_type(t) != "outfit_from_wardrobe":
+        return False
+    # 更专门的意图一律不短路，交给结构化分类器判定
+    if (_detect_refine(t) or _detect_add(t) or _detect_recolor(t)
+            or _detect_lock(t) or _detect_reject(t)
+            or _detect_trend(t) or _detect_weather_query(t) or _detect_travel(t)):
+        return False
+    if any(w in t for w in ("会怎样", "怎么样", "对比", "比较一下", "如果换")):
+        return False
+    # 纯知识问法：问概念/种类/原则，要的是解释而非搭配方案
+    if any(h in t for h in ("有哪些种类", "有哪些类型", "什么种类", "能一起穿",
+                            "能不能一起", "可以一起穿", "三色原则", "是什么", "什么意思",
+                            "怎么选", "如何选", "为什么", "优点", "缺点")):
+        return False
+    return True
+
+
+_JUDGE_CACHE: dict[tuple[str, str], dict] = {}
+
+
+def _judge(text: str, context: str = "") -> dict:
+    """统一裁决：一次调用判「域 + 意图 + 槽位」，进程内缓存避免重复调用。
+
+    返回 {"domain": "in"|"out"|"unknown", "intent": 标签|None, "slots": {...}}。
+    context 为当前方案单品清单，参与缓存 key——同一句话在不同方案下指代不同。
+    LLM 不可用（无 key / 失败）时 domain=unknown，由调用方退回本地规则兜底。
+    """
+    key = ((text or "").strip(), context or "")
+    if key in _JUDGE_CACHE:
+        return _JUDGE_CACHE[key]
+    t = key[0]
+    if not t:
+        verdict = {"domain": "in", "intent": "free_text", "slots": {}}
+    else:
+        got = classify(t, context=context or None)
+        verdict = got if got else {"domain": "unknown", "intent": None, "slots": {}}
+    if len(_JUDGE_CACHE) >= 512:
+        _JUDGE_CACHE.clear()
+    _JUDGE_CACHE[key] = verdict
     return verdict
 
 
-def _classify_intent(text: str) -> str:
-    """意图识别：LLM 主裁决 + 本地后置窄修正 + 关键词兜底。
+def _classify_verdict(text: str, context: str = "") -> dict:
+    """完整裁决：返回 {"domain", "intent", "slots"}。
 
-    架构原则（2026-11-18 重构）：
-    - LLM 先判域，out 就是 off_topic，本地词表无权翻案——根治「奥特曼喜欢穿什么」
-      「怎么搭车」「搭一套煎饼」被裸词短路放行的 bug。
-    - 本地规则只在 LLM 判 in 后做「窄修正」：补 LLM 的已知弱点（结构化动作槽位、
-      「今天穿什么?」被误判 knowledge），且只在有明确证据时改，不再靠裸词放行。
-    - LLM 不可用时退回关键词规则，保证离线/超时仍可用。
+    架构原则（2026-12-01 升级）：
+    - LLM 一次输出域 + 意图 + 槽位，context 带上当前方案单品用于指代消解。
+    - 本地词表从「主裁决」降级为「窄修正 + 离线兜底」：LLM 给了明确槽位就采信，
+      不再因为「本地词表没这个词」把正确的 refine 打回 recommend。
+    - LLM 明确判 out 仍然最高优先，本地词表无权翻案。
     """
     t = (text or "").strip()
     if not t:
-        return "free_text"
+        return {"domain": "in", "intent": "free_text", "slots": {}}
 
-    verdict = _judge(t)
-    domain, intent = verdict["domain"], verdict["intent"]
+    # 裸「推荐」只表示「再来一套」，不能让 LLM 判成域外（实测会回人设拒答）
+    if _is_bare_recommend(t):
+        return {"domain": "in", "intent": "recommend", "slots": {}}
+    # 对象归属由本地层定义（不依赖 LLM 输出新标签，也不让它拿当前衣橱替他人搭）
+    if _detect_third_party(t):
+        return {"domain": "in", "intent": "third_party_wardrobe", "slots": {}}
+    # 换色微调同样必须在 LLM 之前锁定：LLM 常判成 free_text 导致兜底空回复
+    if _detect_recolor(t) and not _detect_refine(t):
+        return {"domain": "in", "intent": "recolor", "slots": {}}
 
-    # 1) LLM 明确判域外 → 拒答。最高优先级，本地任何词表都不再能放行。
+    # 纯出行短句是澄清卡选项，LLM 常误判域外，极窄短路放行
+    if _is_pure_travel_short(t):
+        return {"domain": "in", "intent": "travel", "slots": {}}
+
+    raw = dict(_judge(t, context))
+    slots = raw.get("slots") or {}
+    domain, intent = raw.get("domain"), raw.get("intent")
+
     if domain == "out":
-        return "off_topic"
-    # 2) LLM 不可用 → 退回本地关键词规则（离线降级）。
+        return {"domain": "out", "intent": "off_topic", "slots": {}}
     if domain == "unknown":
-        return _classify_intent_rules(t)
+        return {"domain": "unknown", "intent": _classify_intent_rules(t), "slots": {}}
 
-    # 3) domain=in：本地只做「后置窄修正」，且必须本地检测确认（不是裸词命中就放行）。
-    #    结构化动作：LLM 判得对也保留本地抽槽位，判错则用本地结果纠正。
+    # domain=in：本地只做窄修正，且必须本地检测确认。
     if _detect_refine(t):
-        return "refine"
-    if _detect_add(t):
-        return "augment"
-    if _detect_lock(t) and (_extract_outfit_index(t) is not None or _has_strong_domain_signal(t)):
-        return "lock"
-    if _detect_travel(t) and _extract_dest_city(t) is not None:
-        return "travel"
-    if _detect_reject(t):
-        return "reject"
-    if _detect_weather_query(t):
-        return "weather"
-    if intent == "compare" or any(w in t for w in ("会怎样", "对比", "比较一下", "如果换")):
-        return "compare"
+        intent = "refine"
+    elif _detect_add(t):
+        intent = "augment"
+    elif _detect_recolor(t):
+        # 「整体颜色有些单调」是本地可确定性识别的换色微调，LLM 常判成
+        # free_text/knowledge，必须在这里纠正，否则走兜底「请输入推荐」。
+        intent = "recolor"
+    elif _detect_lock(t) and (_extract_outfit_index(t) is not None or _has_strong_domain_signal(t)):
+        intent = "lock"
+    elif _detect_travel(t) and _extract_dest_city(t) is not None:
+        intent = "travel"
+    elif _detect_reject(t):
+        intent = "reject"
+    elif _detect_weather_query(t):
+        intent = "weather"
+    elif _gate_task_type(t) == "selection_advice" and not _detect_refine(t):
+        # 选款咨询（适合什么版型/怎么挑大衣）要的是原则 + 衣橱接近选择，
+        # 不是整套卡片，也不能被 LLM 的「推荐」标签带偏。
+        intent = "selection_advice"
+    elif intent == "compare" or any(w in t for w in ("会怎样", "对比", "比较一下", "如果换")):
+        intent = "compare"
 
-    # 历史已知偏差：LLM 偶尔把「今天穿什么?」判成 knowledge（出文献不出卡片）。
-    # 只在明确穿搭请求信号存在时才纠，且这是「LLM 判 in 之后」的窄修正。
+    # LLM 偶尔把「今天穿什么?」判成 knowledge，只在明确穿搭请求信号存在时纠
     if intent == "knowledge" and _has_recommend_signal(t) and _has_strong_domain_signal(t):
-        return "recommend"
+        intent = "recommend"
 
-    # LLM 判的结构化动作若本地抽不到必需槽位，不采信，退回本地规则。
-    if intent in ("refine", "reject") and not (_detect_refine(t) if intent == "refine" else _detect_reject(t)):
-        return _classify_intent_rules(t)
-    if intent == "travel" and _extract_dest_city(t) is None:
-        return _classify_intent_rules(t)
+    # 结构化动作缺槽位时的处理：
+    # 过去本地词表抽不到就打回本地规则（「毛线帽」因此被判 recommend）。
+    # 现在 LLM 能直接给 target_ref/unresolved_ref/city，有槽位就采信。
+    if intent in ("refine", "reject") and not (
+            _detect_refine(t) if intent == "refine" else _detect_reject(t)):
+        if not (slots.get("target_ref") or slots.get("unresolved_ref")):
+            intent = _classify_intent_rules(t)
+    if intent == "travel" and _extract_dest_city(t) is None and not slots.get("city"):
+        intent = _classify_intent_rules(t)
 
-    return intent if intent else _classify_intent_rules(t)
+    return {"domain": "in", "intent": intent or _classify_intent_rules(t), "slots": slots}
+
+
+def _classify_intent(text: str, context: str = "") -> str:
+    """意图识别（兼容入口）：完整裁决后只取 intent 标签。"""
+    return _classify_verdict(text, context)["intent"]
 
 
 def _parse_free_text(text: str) -> tuple[str, dict]:
@@ -1187,7 +1571,8 @@ def _last_recommended_cores(db: Session, session_id: str, exclude_message_id: st
 
 
 def _run_recommend(db: Session, request: Request, session: ChatSession, user: User,
-                   deduct: int | None = None, user_text: str = "") -> tuple[list, str]:
+                   deduct: int | None = None, user_text: str = "",
+                   llm_timeout: float | None = None) -> tuple[list, str]:
     """推荐主链路：拉衣橱 -> 引擎推荐 -> 更新会话 -> 持久化方案快照。
 
     返回 (outfits, content)。deduct 为本次消耗的剩余次数，统一由本函数扣减
@@ -1219,10 +1604,21 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
     } for i in items]
 
     engine = request.app.state.engine
+    recommendation_profile, profile_source = utils.recommendation_profile(
+        user.profile_prefs or {}, user.styles or [], item_dicts
+    )
+    # 首页今日穿搭（scene=home）：天气驱动、完全不带场合。
+    # ctx.occasion 置空后，引擎里所有场合分支（F003/F004 硬过滤、S016 正式度
+    # 加减分、「符合XX场景」理由点）自然全部失效，只剩天气/偏好/身材规则。
+    # AI 对话推荐不带 scene 标记，仍按「场合 + 天气」原机制工作。
+    _effective_occasion = ("" if (session.constraints or {}).get("scene") == "home"
+                           else session.occasion)
     ctx = RecommendContext(
         user_id=session.user_id,
-        occasion=session.occasion,
+        occasion=_effective_occasion,
         weather_temp=session.weather_temp,
+        weather_temp_min=getattr(session, "weather_temp_min", None),
+        weather_temp_max=getattr(session, "weather_temp_max", None),
         weather_rain=session.weather_rain,
         weather_rain_prob=getattr(session, "weather_rain_prob", None),
         temp_pref={"color": session.temp_pref_color, "style": session.temp_pref_style}
@@ -1238,9 +1634,12 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
             "occasion": user.pref_occasion,
             "fabric": user.pref_fabric,
         },
-        user_profile=utils.effective_profile(user.profile_prefs or {}),
+        user_profile=recommendation_profile,
+        profile_source=profile_source,
     )
+    _engine_t0 = time.perf_counter()
     result = engine.recommend(ctx, item_dicts)
+    _engine_ms = round((time.perf_counter() - _engine_t0) * 1000, 1)
     outfits = result.get("outfits", [])
 
     # 更新会话：扣减剩余次数、记录已展示
@@ -1266,6 +1665,10 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
     weather_info = {
         "city": session.weather_city,
         "temp": session.weather_temp,
+        # 最低/最高温直接喂给文案模型：让「早晚 12℃」这类信息出现在回复里，
+        # 与引擎的低温硬规则口径保持一致，避免嘴上说冷、卡片却推吊带。
+        "temp_min": getattr(session, "weather_temp_min", None),
+        "temp_max": getattr(session, "weather_temp_max", None),
         "rain": session.weather_rain,
         "rain_probability": getattr(session, "weather_rain_prob", None),
     }
@@ -1281,8 +1684,22 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
     ]
     # 1.2：把上一轮对话带给模型，避免「换成裙子」时丢失前文语境
     history = _recent_history(db, session.session_id)
+    _llm_t0 = time.perf_counter()
     content = llm_reply(user_text, weather_info, outfits, history=history,
-                        accessories=accessories) if outfits else None
+                        accessories=accessories,
+                        timeout=llm_timeout) if outfits else None
+    _llm_ms = round((time.perf_counter() - _llm_t0) * 1000, 1)
+    # 诊断只进结构化日志：session.constraints 是业务状态，不塞计时数据。
+    _RECOMMEND_LOG.info(
+        "recommend_stage session=%s scene=%s items=%d engine_ms=%s llm_ms=%s outfits=%d",
+        session.session_id, (session.constraints or {}).get("scene", "chat"),
+        len(item_dicts), _engine_ms, _llm_ms, len(outfits),
+    )
+    if _engine_ms > 8000:
+        _RECOMMEND_LOG.warning(
+            "recommend_slow session=%s engine_ms=%s items=%d — 组合枚举/硬过滤耗时过高",
+            session.session_id, _engine_ms, len(item_dicts),
+        )
 
     if not content:
         if outfits:
@@ -1290,13 +1707,25 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
                 tmin, tmax = _travel.get("temp_min"), _travel.get("temp_max")
                 span = (f"{tmin}~{tmax}°C" if tmin is not None and tmax is not None
                         else f"{_travel.get('temp')}°C")
-                content = (f"按 {_travel.get('city')} 未来 {_travel.get('day_count', 3)} 天天气"
-                           f"（{span}，代表温度 {_travel.get('temp')}°C，26℃ 穿衣法）"
-                           f"给你搭了 {len(outfits)} 套：")
+                if _travel.get("estimated"):
+                    content = (f"没取到 {_travel.get('city')} 的实时预报，"
+                               f"按 {_travel.get('month')} 月季节常态估算（{span}，非实时数据），"
+                               f"先给你搭了 {len(outfits)} 套：")
+                else:
+                    label = _travel.get("departure_label") or (
+                        f"未来 {_travel.get('day_count', 3)} 天")
+                    content = (f"按 {_travel.get('city')} {label}天气"
+                               f"（{span}，代表温度 {_travel.get('temp')}°C，26℃ 穿衣法）"
+                               f"给你搭了 {len(outfits)} 套：")
             else:
                 content = f"为你推荐 {len(outfits)} 套搭配："
         else:
             content = result.get("reason", "暂时没有满足条件的搭配，建议放宽约束。")
+    # 模型文案不一定带出发日信息：统一补一句，保证「后天/首日」语义不丢
+    if _travel and content:
+        _label = _travel.get("departure_label") or ""
+        if _label and _label not in content:
+            content = f"这是按{_label}的天气给你搭的。\n\n" + content
     return outfits, content
 
 
@@ -1324,6 +1753,8 @@ def _resolve_weather(req_weather, user):
             def __init__(self, c):
                 self.city = c
                 self.temp = None
+                self.temp_min = None
+                self.temp_max = None
                 self.rain = "未知"
                 self.rain_probability = None
                 self.source = "unavailable"
@@ -1346,14 +1777,41 @@ def _resolve_weather(req_weather, user):
 # 出方案前实时天气刷新缓存：session_id -> (抓取时间, city, temp, rain, rain_prob, source)
 # 用内存缓存而非数据库字段，避免改 schema；服务重启后缓存清空，下次自然重取。
 _WEATHER_REFRESH_CACHE: dict[str, tuple] = {}
+# 正在后台预热的会话集合 + 锁：避免多请求并发时重复提交同一会话的天气抓取任务。
+_WEATHER_PREFETCHING: set[str] = set()
+_WEATHER_PREFETCH_LOCK = threading.Lock()
+
+
+def _prefetch_weather_bg(session_id: str, city: str) -> None:
+    """后台线程拉取天气写入预热缓存，不阻塞主链路。
+
+    _fetch_weather 是「地理编码 + 天气」两次外网串行（实测约 1.3s），放在请求线程里
+    会直接拖慢出方案。改为后台预热后：首次未命中沿用会话已有天气，后台写完缓存，
+    下一次请求即可命中。失败静默，不影响推荐。
+    """
+    try:
+        from datetime import datetime
+        data = _fetch_weather(city)
+        if data and data.get("temp") is not None:
+            _WEATHER_REFRESH_CACHE[session_id] = (
+                datetime.now(), city, data.get("temp"), data.get("rain") or "未知",
+                data.get("rain_probability"), data.get("source") or "realtime",
+                data.get("temp_min"), data.get("temp_max"),
+            )
+    except Exception:
+        pass
+    finally:
+        with _WEATHER_PREFETCH_LOCK:
+            _WEATHER_PREFETCHING.discard(session_id)
 
 
 def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> None:
-    """出方案前刷新会话天气，避免复用旧会话时沿用建会话那一刻的过期温度。
+    """出方案前刷新会话天气（非阻塞版）。
 
-    前端会话存在 localStorage 里会被长期复用，而页面天气是实时的；若不刷新，
-    引擎会拿旧 temp（或 None→默认 22℃）推荐，出现「页面 19℃、卡片按 22℃ 搭」的错位。
-    同一会话 10 分钟内只打一次天气 API，兼顾实时性与延迟。
+    缓存命中（10 分钟内、同城）→ 直接写入 session，耗时≈0；
+    未命中 → 提交后台线程预热，本次请求沿用 session 已有天气，不再同步等外网。
+    这样把实测 1.3s 的外网延迟从主链路移除，代价是首次未命中时可能用会话旧温度
+    （建会话时已拉过一次天气，通常已有值），后台补齐后下次即准。
     """
     from datetime import datetime, timedelta
     try:
@@ -1363,25 +1821,47 @@ def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> N
         now = datetime.now()
         hit = _WEATHER_REFRESH_CACHE.get(session.session_id)
         if hit and now - hit[0] < timedelta(minutes=10) and hit[1] == city:
-            _, _, temp, rain, prob, source = hit
+            # 兼容迁移前写入的 6 元旧缓存：缺 min/max 时留 None，不误判低温
+            temp, rain, prob, source = hit[2], hit[3], hit[4], hit[5]
             session.weather_temp = temp
             session.weather_rain = rain or "未知"
             session.weather_rain_prob = prob
             session.weather_source = source
+            if len(hit) >= 8:
+                session.weather_temp_min = hit[6]
+                session.weather_temp_max = hit[7]
             return
 
-        data = _fetch_weather(city)
-        if data and data.get("temp") is not None:
-            temp = data.get("temp")
-            rain = data.get("rain") or "未知"
-            prob = data.get("rain_probability")
-            source = data.get("source") or "realtime"
-            session.weather_city = data.get("city") or city
-            session.weather_temp = temp
-            session.weather_rain = rain
-            session.weather_rain_prob = prob
-            session.weather_source = source
-            _WEATHER_REFRESH_CACHE[session.session_id] = (now, city, temp, rain, prob, source)
+        # 缓存未命中：默认交给后台线程预热，本次沿用 session 已有天气值。
+        # 但最低温是 F017 低温夏装禁令的关键输入（实测「代表 22℃ / 最低 12℃」
+        # 若缺 min，引擎回落到代表温度会把吊带放行）。因此会话缺 min/max 时
+        # 同步补取一次天气，确保规则有真实早晚温差可用；正常有值时不吃外网延迟。
+        if session.weather_temp_min is None or session.weather_temp_max is None:
+            data = _fetch_weather(city)
+            if data and data.get("temp") is not None:
+                if data.get("temp_min") is not None:
+                    session.weather_temp_min = data["temp_min"]
+                if data.get("temp_max") is not None:
+                    session.weather_temp_max = data["temp_max"]
+                if session.weather_temp is None:
+                    session.weather_temp = data["temp"]
+                _WEATHER_REFRESH_CACHE[session.session_id] = (
+                    datetime.now(), city, session.weather_temp,
+                    data.get("rain") or "未知", data.get("rain_probability"),
+                    data.get("source") or "realtime",
+                    session.weather_temp_min, session.weather_temp_max,
+                )
+                return
+
+        with _WEATHER_PREFETCH_LOCK:
+            if session.session_id not in _WEATHER_PREFETCHING:
+                _WEATHER_PREFETCHING.add(session.session_id)
+                threading.Thread(
+                    target=_prefetch_weather_bg,
+                    args=(session.session_id, city),
+                    daemon=True,
+                    name=f"weather-prefetch-{session.session_id[:8]}",
+                ).start()
     except Exception:
         # 天气刷新失败不影响主链路：保留会话原有天气，引擎按已知/默认处理
         pass
@@ -1394,26 +1874,52 @@ def create_session(req: schemas.ChatSessionCreate, request: Request, db: Session
         raise HTTPException(status_code=404, detail="用户不存在")
 
     weather, weather_source = _resolve_weather(req.weather, user)
+    # 首页今日穿搭（scene=home）是「天气驱动、不带场合」的独立机制；
+    # 把场景标记存进 constraints，供 _run_recommend 把 ctx.occasion 置空。
+    # 对话推荐（scene 空/chat）不写这个标记，保持「场合 + 天气」原机制。
+    _initial_constraints: dict = {}
+    if (req.scene or "") == "home":
+        _initial_constraints["scene"] = "home"
     session = ChatSession(
         session_id=utils.gen_id("s"),
         user_id=req.user_id,
         status="active",
         occasion=req.occasion or "",
         weather_city=weather.city if weather else (user.city or "福州"),
-        weather_temp=weather.temp if weather and weather.temp is not None else None,
+        # 天气未知必须落 NULL 而非 22.0：db.py 的 weather_temp 列有 default=22.0，
+        # 显式传 None 会在 flush 时被 default 填成 22.0，导致「卡片显示无天气、
+        # 推荐却按 22°C 出文案」的矛盾。用 sql_null() 绕过 default，如实保持未知。
+        weather_temp=weather.temp if (weather and weather.temp is not None) else sql_null(),
+        weather_temp_min=getattr(weather, "temp_min", None) if weather else None,
+        weather_temp_max=getattr(weather, "temp_max", None) if weather else None,
         # 天气未知时写「未知」，不要伪装成「无降雨」影响雨天鞋履判断
         weather_rain=weather.rain if (weather and weather.rain) else "未知",
         weather_rain_prob=getattr(weather, "rain_probability", None) if weather else None,
         weather_source=weather_source,
         temp_pref_color=req.temp_pref.color if req.temp_pref else "",
         temp_pref_style=req.temp_pref.style if req.temp_pref else "",
-        constraints={},
+        constraints=_initial_constraints,
         shown_outfit_ids=[],
         remaining_count=config.CHAT_SESSION_QUOTA,
     )
     db.add(session)
     db.commit()
     db.refresh(session)
+
+    # 建会话时 _resolve_weather 已花 1.3s 拉过实时天气（或前端传入），顺手预热进缓存，
+    # 这样第一条推荐消息命中缓存、不再重复打外网。仅 realtime/passed 且有 temp 才预热。
+    if weather is not None and getattr(weather, "temp", None) is not None and weather_source in ("realtime", "passed"):
+        try:
+            from datetime import datetime
+            _WEATHER_REFRESH_CACHE[session.session_id] = (
+                datetime.now(), session.weather_city or (user.city or ""),
+                weather.temp, getattr(weather, "rain", None) or "未知",
+                getattr(weather, "rain_probability", None), weather_source,
+                getattr(weather, "temp_min", None), getattr(weather, "temp_max", None),
+            )
+        except Exception:
+            pass
+
     return ok(data=_session_to_response(session))
 
 
@@ -1439,11 +1945,33 @@ _SUB_WORDS = (
     ("短靴", "短靴"), ("帆布鞋", "帆布鞋"), ("板鞋", "板鞋"), ("运动鞋", "运动鞋"),
     ("风衣", "风衣"), ("羽绒服", "羽绒服"), ("皮衣", "皮衣"),
     ("帽子", "帽子"), ("围巾", "围巾"), ("项链", "项链"), ("墨镜", "墨镜"),
+    ("托特包", "包包"), ("斜挎包", "包包"), ("单肩包", "包包"),
+    ("链条包", "包包"), ("手提包", "包包"), ("包包", "包包"),
 )
+# 具体单品名 -> (大类, 子类)。2026-11-30 实测：「毛线帽怪怪的」「把毛线帽换掉」
+# 过去既不在 _CAT_WORDS（只有「帽子」）也不在 _SUB_WORDS，结果被判成
+# recommend/lock，重新出三套卡片。具体词必须优先于「配饰/帽子」这类泛词命中。
+_REFINE_ITEM_WORDS = (
+    ("毛线帽", "配饰", "帽子"), ("针织帽", "配饰", "帽子"), ("保暖帽", "配饰", "帽子"),
+    ("棒球帽", "配饰", "帽子"), ("渔夫帽", "配饰", "帽子"), ("贝雷帽", "配饰", "帽子"),
+    ("遮阳帽", "配饰", "帽子"),
+    ("丝巾", "配饰", "围巾"), ("围脖", "配饰", "围巾"),
+    ("皮带", "配饰", "腰带"),
+    ("托特包", "配饰", "包包"), ("斜挎包", "配饰", "包包"),
+    ("单肩包", "配饰", "包包"), ("链条包", "配饰", "包包"),
+    ("手提包", "配饰", "包包"), ("背包", "配饰", "包包"), ("包", "配饰", "包包"),
+    ("耳环", "配饰", "耳环"), ("戒指", "配饰", "戒指"), ("手链", "配饰", "手链"),
+    ("手套", "配饰", "手套"), ("耳罩", "配饰", "耳罩"),
+    ("乐福鞋", "鞋", "乐福鞋"), ("靴子", "鞋", "靴子"), ("拖鞋", "鞋", "拖鞋"),
+    ("凉鞋", "鞋", "凉鞋"), ("针织衫", "上装", "针织衫"),
+)
+# 这些是泛类名，不能当「点名哪一件」的 name_hint（「黑色毛线帽」不含「帽子」）
+_GENERIC_ITEM_HINTS = {"帽子", "围巾", "腰带", "包", "配饰", "鞋", "上装", "下装", "外套"}
 # 吐槽某单品 = 换掉它：「这帽子不太搭」「鞋太丑了」不必明说「换」也算单品级微调。
 # 必须是**单数/具体单品**的否定；「这些都不喜欢/换一批」由 _detect_reject 先行拦截。
 _ITEM_DISLIKE = ("不搭", "不太搭", "不好看", "不好看", "不协调", "突兀", "太丑", "难看",
-                 "不喜欢这个", "不喜欢这", "不满意这个", "怪怪的", "违和", "不顺眼")
+                 "不喜欢这个", "不喜欢这", "不满意这个", "怪怪的", "违和", "不顺眼",
+                 "太正式", "太休闲", "太花", "太素", "太土", "太成熟", "太幼稚", "太夸张")
 
 
 def _detect_refine(text: str):
@@ -1457,10 +1985,19 @@ def _detect_refine(text: str):
     if not t:
         return None
     cat = None
-    for word, mapped in _CAT_WORDS:
+    sub = None
+    name_hint = None
+    # 长词优先：「把毛线帽换成其他配饰」要先认出毛线帽，不能被「配饰」抢走子类。
+    for word, mapped_cat, mapped_sub in sorted(_REFINE_ITEM_WORDS, key=lambda x: len(x[0]), reverse=True):
         if word in t:
-            cat = mapped
+            cat, sub = mapped_cat, mapped_sub
+            name_hint = None if word in _GENERIC_ITEM_HINTS else word
             break
+    if cat is None:
+        for word, mapped in _CAT_WORDS:
+            if word in t:
+                cat = mapped
+                break
     if not cat:
         return None
 
@@ -1481,8 +2018,9 @@ def _detect_refine(text: str):
     if m:
         key = m.group(1)
         idx = _ORDINAL.get(key)
-    sub = next((mapped for word, mapped in _SUB_WORDS if word in t), None)
-    return {"index": idx, "category": cat, "sub_category": sub}
+    if sub is None:
+        sub = next((mapped for word, mapped in _SUB_WORDS if word in t), None)
+    return {"index": idx, "category": cat, "sub_category": sub, "name_hint": name_hint}
 
 
 # ---------- 对话式锁定某套 + 追加单品 ----------
@@ -1515,6 +2053,10 @@ def _detect_trend(text: str) -> bool:
 # 中文问题 -> 标签同义词扩展。用于把「今年流行什么颜色」映射到采集时打的英文来源标签。
 _TREND_TAG_SYNONYMS: dict[str, tuple[str, ...]] = {
     # 泛问：问「流行什么颜色/风格/单品」时展开为整个类别，而不是落空取最新
+    # 泛问「潮流趋势/最近流行什么」：展开成颜色+风格+单品代表词，避免落空只取最新两张图
+    "潮流趋势": ("酒红", "奶油色", "黑色", "极简风", "老钱风", "通勤", "针织", "包袋", "春季"),
+    "最近流行": ("酒红", "奶油色", "黑色", "极简风", "老钱风", "通勤", "针织", "包袋", "春季"),
+    "流行什么": ("酒红", "奶油色", "黑色", "极简风", "老钱风", "通勤", "针织", "包袋", "春季"),
     "什么颜色": ("红色", "酒红", "粉色", "橙色", "黄色", "绿色", "蓝色",
                  "紫色", "棕色", "灰色", "白色", "奶油色", "米色", "黑色", "中性色"),
     "哪个颜色": ("红色", "酒红", "粉色", "橙色", "黄色", "绿色", "蓝色",
@@ -1553,6 +2095,81 @@ def _trend_query_tags(text: str) -> list[str]:
         if known in t and known not in tags:
             tags.append(known)
     return tags
+
+
+# 离线趋势兜底：模型不可用（欠费/超时/无 key）时，从已采集的中文趋势卡里组织回答。
+# 只复述资讯库里已有的 zh_title/zh_summary，不二次编造趋势结论。
+_TREND_OFFLINE_GROUPS = (
+    ("流行色", ("红", "粉", "橙", "黄", "绿", "蓝", "紫", "棕", "灰", "白", "黑",
+              "米", "奶油", "美拉德", "中性色")),
+    ("热门单品", ("针织", "毛衣", "牛仔", "外套", "西装", "风衣", "衬衫", "裙", "裤",
+                "鞋履", "包袋", "首饰", "配饰", "上装", "下装")),
+    ("风格方向", ("风", "通勤", "度假", "婚礼", "节日", "时装周", "极简", "老钱", "复古", "运动")),
+)
+
+
+def _trend_offline_group(tag: str) -> str:
+    for name, words in _TREND_OFFLINE_GROUPS:
+        if any(w in tag for w in words):
+            return name
+    return "搭配灵感"
+
+
+def _trend_offline_text(rows, query: str, tags: list[str]) -> str:
+    """用本地中文趋势卡生成回答。rows 为 FashionInspo 列表。
+
+    命中用户问题的标签优先；泛问取近期条目。分组呈现，文案只来自库内已有内容。
+    """
+    usable = [r for r in rows if (getattr(r, "zh_title", "") or "").strip()
+              and (getattr(r, "zh_summary", "") or "").strip()]
+    if not usable:
+        return ("我这边暂时没有采集到可用的潮流资讯，没法给你具体的趋势方向。"
+                "可以换个具体一点的问题，比如「今年流行什么颜色」或「通勤怎么穿显高级」，"
+                "我会基于穿搭知识帮你分析。")
+
+    scored = []
+    for i, r in enumerate(usable):
+        hit = sum(1 for t in tags if t in (r.tags or []))
+        scored.append((hit, -i, r))
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    picked = scored[:12]
+
+    buckets: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for hit, _, r in picked:
+        title = r.zh_title.strip()
+        if title in seen:
+            continue
+        seen.add(title)
+        # 按「流行色→热门单品→风格方向」的固定优先级归类，不能按标签在句子里的先后，
+        # 否则「通勤阔腿裤」会因为先出现「通勤」被塞进风格组。
+        candidates = [t for t in (r.tags or []) if t in tags] or list(r.tags or [])
+        group = next((name for name in
+                      [g[0] for g in _TREND_OFFLINE_GROUPS] + ["搭配灵感"]
+                      if any(_trend_offline_group(t) == name for t in candidates)), "搭配灵感")
+        summary = r.zh_summary.strip().rstrip("。")
+        # 命中用户问题的条目排前；泛问取来的近期条目只作补充。
+        buckets.setdefault(group, []).append((0 if hit > 0 else 1,
+                                              f"• {title}：{summary}。"))
+
+    order = [name for name, _ in _TREND_OFFLINE_GROUPS] + ["搭配灵感"]
+    parts: list[str] = []
+    for name in order:
+        lines = sorted(buckets.get(name) or [], key=lambda x: x[0])
+        if lines:
+            parts.append(f"**{name}**\n\n" + "\n".join(text for _, text in lines[:3]))
+
+    _realtime = any(w in (query or "") for w in ("今天", "这周", "实时", "热搜", "最近", "当下"))
+    any_hit = any(hit > 0 for hit, _, _ in picked)
+    if tags and not any_hit:
+        lead = (f"资讯库里暂时没有严格匹配「{'、'.join(tags[:3])}」的趋势卡，"
+                "不能瞎编。先给你近期采集到的几个方向参考：")
+    elif _realtime:
+        lead = "我查不到此刻的实时榜单，不过从近期采集到的时尚资讯看，有几个方向值得留意："
+    else:
+        lead = "从近期采集到的时尚资讯看，有几个方向值得留意："
+    tail = "\n\n以上来自近期时尚资讯，具体怎么穿还要看你的衣橱和天气。"
+    return lead + "\n\n" + "\n\n".join(parts) + tail
 
 
 def _query_gender(text: str) -> str | None:
@@ -1622,7 +2239,12 @@ def _trend_images(db: Session, query: str, user_id: str) -> dict:
         for hit, _, r in matched:
             result["inspo"].append({
                 "title": r.title, "image": r.image_path, "link": r.link,
-                "source": "Vogue" if r.source == "vogue" else "ELLE",
+                "source": {
+                    "vogue": "VOGUE", "elle": "ELLE", "bazaar": "BAZAAR",
+                    "cosmo": "COSMO", "marieclaire": "MARIE CLAIRE",
+                    "fashionista": "FASHIONISTA", "refinery29": "REFINERY29",
+                    "guardian": "THE GUARDIAN", "highsnobiety": "HIGHNOBIETY",
+                }.get((r.source or "").lower(), (r.source or "TREND").upper()),
                 "tags": (r.tags or [])[:4],
                 "match": bool(hit > 0),
             })
@@ -1669,10 +2291,14 @@ def _detect_lock(text: str) -> dict | None:
     t = (text or "").strip()
     if not t or _detect_reject(t):
         return None
+    # 指代「这套/这个」：有套号取套号，没有默认第 1 套
+    idx = _extract_outfit_index(t)
+    # 「就第一套」「就要第二套」「用第1套」：套号 + 采纳语气也是锁定，
+    # 过去只认 _LOCK_WORDS 里的固定短语，这类短指令被判成喊别人名字。
+    if idx is not None and any(w in t for w in ("就", "要", "用", "选", "定", "来", "这套")):
+        return {"index": idx}
     if not any(w in t for w in _LOCK_WORDS):
         return None
-    # 指代「这套/这个/第一套」：有套号取套号，没有默认第 1 套（对话里最常指首套）
-    idx = _extract_outfit_index(t)
     return {"index": idx or 1}
 
 
@@ -1685,6 +2311,206 @@ def _detect_add(text: str) -> dict | None:
         if word in t:
             return {"category": mapped}
     return None
+
+
+# 2026-12-01 Vivian 拍板：「整体颜色有些单调」是换色微调，必须直接换 SKU，
+# 不能回「请输入推荐」（界面根本没有推荐按钮），也不能重新出三套。
+_RECOLOR_SIGNALS = (
+    "颜色单调", "色彩单调", "颜色有些单调", "色调单调", "太单调", "颜色单一",
+    "色系单一", "没颜色", "颜色太素", "太素了", "一身黑", "全黑", "都是黑的",
+    "颜色太深", "太暗", "沉闷", "颜色太花", "太花", "太艳", "太亮",
+    "换个颜色", "换点颜色", "换颜色", "换个色系", "调整色调", "整体色调",
+    "色调", "颜色丰富", "亮点", "亮一点", "鲜亮", "明亮一点", "素一点",
+    "柔和一点", "清爽一点", "换色",
+)
+_RECOLOR_LIGHT = ("太深", "太暗", "沉闷", "亮一点", "亮点", "鲜亮", "明亮一点", "颜色丰富")
+_RECOLOR_DARK = ("太花", "太艳", "太亮", "素一点")
+_RECOLOR_SOFT = ("柔和", "温柔", "清爽")
+_COLOR_FAMILIES = ("黑", "白", "灰", "红", "蓝", "绿", "黄", "棕", "米", "粉", "紫", "卡其")
+
+
+def _detect_recolor(text: str) -> dict | None:
+    """识别「换色/改色调」类微调，返回 {"tone": ..., "colors": [...]}。"""
+    t = (text or "").strip()
+    if not t:
+        return None
+    # 「不要黑色」是排除色约束，走既有 exclude_color 链路，别被换色抢走
+    if any(v in t for v in ("不要", "排除", "别用", "别要")) and any(
+            c in t for c in _COLOR_FAMILIES):
+        return None
+    named = re.search(r"(?:换|改)(?:成|为)?\s*(" + "|".join(_COLOR_FAMILIES)
+                      + r")(?:色|系)?", t)
+    if not named and not any(w in t for w in _RECOLOR_SIGNALS):
+        return None
+    tone = "丰富"
+    if any(w in t for w in _RECOLOR_LIGHT):
+        tone = "亮色"
+    elif any(w in t for w in _RECOLOR_DARK):
+        tone = "暗色"
+    elif any(w in t for w in _RECOLOR_SOFT):
+        tone = "柔和"
+    colors = [named.group(1)] if named else [c for c in _COLOR_FAMILIES if c in t]
+    return {"tone": tone, "colors": colors}
+
+
+_BARE_RECOMMEND = ("推荐", "再推荐", "给我推荐", "推荐一套", "推荐几套",
+                   "帮我推荐", "来一套", "搭一套", "给我搭一套", "再来一套")
+
+
+def _is_bare_recommend(text: str) -> bool:
+    """裸「推荐」按钮式输入：必须走推荐链路，不能被 LLM 判成域外。"""
+    s = re.sub(r"[\s，,。！!？?~～、：:；;]", "", (text or "").strip())
+    return s in _BARE_RECOMMEND
+
+
+def _current_outfit(db: Session, session):
+    """取当前正在讨论的方案：优先锁定套，否则最近一轮推荐的第一套。
+
+    裁决器需要它做指代消解——「那顶黑的」「毛线帽」必须映射到方案里的真实单品。
+    """
+    cons = session.constraints or {}
+    locked = cons.get("locked_outfit")
+    if locked:
+        return locked
+    msg = (db.query(ChatMessage)
+           .filter(ChatMessage.session_id == session.session_id,
+                   ChatMessage.role == "agent",
+                   ChatMessage.action.in_(["recommend", "refine", "augment", "lock"]))
+           .order_by(ChatMessage.created_at.desc()).first())
+    outfits = (msg.payload or {}).get("outfits") or [] if msg else []
+    return outfits[0] if outfits else None
+
+
+def _routing_context(outfit) -> str:
+    """把当前方案压成给裁决器的短上下文，模型据此做指代消解。"""
+    if not outfit:
+        return ""
+    lines = []
+    for it in (outfit.get("items") or [])[:8]:
+        name = it.get("name") or ""
+        if not name:
+            continue
+        cat = it.get("category") or ""
+        lines.append(f"- {name}（{cat}）")
+    return "\n".join(lines)
+
+
+def _resolve_ref_in_outfit(db: Session, user_id: str, outfit, ref: str):
+    """把用户指代解析成方案内真实单品。 nl 指代 → 精确名 > 包含 > 品类/子类。
+
+    只在该方案内找，绝不从衣橱别处捞一件——否则「这套里没有毛线帽」
+    会被悄悄换成衣橱里另一顶，用户看到的还是莫名其妙的替换。
+    """
+    if not ref or not outfit:
+        return None
+    items = outfit.get("items") or []
+    ids = [it.get("item_id") for it in items if it.get("item_id")]
+    if not ids:
+        return None
+    rows = (db.query(ClothingItem)
+            .filter(ClothingItem.user_id == user_id, ClothingItem.item_id.in_(ids)).all())
+    by_id = {r.item_id: r for r in rows}
+
+    def pack(r):
+        return {"name": r.name, "category": r.category, "sub_category": r.sub_category}
+
+    for it in items:
+        r = by_id.get(it.get("item_id"))
+        if r and r.name and r.name == ref:
+            return pack(r)
+    for it in items:
+        r = by_id.get(it.get("item_id"))
+        if r and r.name and (ref in r.name or r.name in ref):
+            return pack(r)
+    for it in items:
+        r = by_id.get(it.get("item_id"))
+        if r and (ref == (r.sub_category or "") or ref == (r.category or "")):
+            return pack(r)
+    return None
+
+
+_CAT_CHARS = set("帽鞋裤裙衣巾包衫袜")
+_SLOT_STOP_CHARS = set("的一件那个这顶条双只看不错有点感觉还是颜色挺搭怪")
+
+
+def _ref_supported(text: str, ref: str) -> bool:
+    """用户原话是否给这个指代提供了字面支撑。
+
+    不靠模型自觉——模型会把不存在的「毛线帽」硬套到方案里唯一的围巾上。
+    用户明确说了品类字（帽/鞋/围巾…）时，解析出的单品必须同品类且另有共同实词；
+    只说「那顶黑的」这类无品类指代时，允许按颜色/特征字解析。
+    """
+    a = {c for c in (text or "") if "\u4e00" <= c <= "\u9fff"} - _SLOT_STOP_CHARS
+    b = {c for c in (ref or "") if "\u4e00" <= c <= "\u9fff"} - _SLOT_STOP_CHARS
+    common = a & b
+    if not common:
+        return False
+    said_cat = a & _CAT_CHARS
+    if said_cat:
+        if not (said_cat & b):
+            return False
+        # 用户点名了具体款（毛线帽）而候选是另一款（棒球帽）时，
+        # 具体款实词必须出现在指代里，否则仍是错误解析。
+        for word, _, _ in _REFINE_ITEM_WORDS:
+            if word in _GENERIC_ITEM_HINTS or word not in (text or "") or word in (ref or ""):
+                continue
+            distinctive = {c for c in word if c not in _CAT_CHARS and c not in _SLOT_STOP_CHARS}
+            if distinctive and not (distinctive & b):
+                return False
+        # 2026-12-01：「换个包」指代「黑色托特包（配饰）」曾在这里被拒——
+        # 用户只说品类字，单品名自带「托特/斜挎」等实词，属于有效指代。
+        return (bool(common - _CAT_CHARS)
+                or len(said_cat & b) >= 2
+                or len(b - _CAT_CHARS) >= 2)
+    return True
+
+
+def _merge_llm_slots(payload: dict, action: str, slots: dict,
+                     db: Session, user_id: str, outfit) -> dict:
+    """把 LLM 槽位落到 payload；本地词表结果作底，槽位只在有证据时覆盖。"""
+    if not slots:
+        return payload
+    out = dict(payload)
+    idx = slots.get("index")
+    if action == "refine":
+        info = dict(out.get("refine") or {})
+        ref = slots.get("target_ref")
+        unresolved = slots.get("unresolved_ref") or ref
+        resolved = _resolve_ref_in_outfit(db, user_id, outfit, ref) if ref else None
+        # 字面支撑校验：模型把「毛线帽」硬套成围巾时，拒绝采信
+        if resolved and ref and not _ref_supported(out.get("text", ""), ref):
+            resolved = None
+            unresolved = unresolved if unresolved != ref else (slots.get("target_ref") or ref)
+        if resolved:
+            info.update({"category": resolved["category"],
+                         "sub_category": resolved["sub_category"],
+                         "name_hint": resolved["name"]})
+            info.pop("unresolved_ref", None)
+        elif unresolved:
+            # 方案里没有这件：透传原话给引擎，明确提示，不静默换成别的
+            info.update({"category": info.get("category") or "配饰",
+                         "name_hint": unresolved})
+        if idx and not info.get("index"):
+            info["index"] = idx
+        out["refine"] = info
+    elif action == "augment":
+        info = dict(out.get("augment") or {})
+        if idx and not info.get("index"):
+            info["index"] = idx
+        out["augment"] = info
+    elif action in ("lock", "accept"):
+        info = dict(out.get("lock") or {})
+        if idx and not info.get("index"):
+            info["index"] = idx
+        out["lock"] = info
+    elif action == "travel":
+        text = out.get("text", "")
+        # 模型抽到城市但原文没写（「去那边玩三天穿什么」）时补进文本，复用既有解析
+        if slots.get("city") and not _extract_dest_city(text):
+            out["text"] = f"{slots['city']} {text}".strip()
+        if slots.get("days"):
+            out["travel_days"] = slots["days"]
+    return out
 
 
 def _load_base_outfit(db: Session, session, index):
@@ -1776,6 +2602,8 @@ def _make_ctx(session, user) -> RecommendContext:
         user_id=session.user_id,
         occasion=session.occasion,
         weather_temp=session.weather_temp,
+        weather_temp_min=getattr(session, "weather_temp_min", None),
+        weather_temp_max=getattr(session, "weather_temp_max", None),
         weather_rain=session.weather_rain,
         weather_rain_prob=getattr(session, "weather_rain_prob", None),
         temp_pref={"color": session.temp_pref_color, "style": session.temp_pref_style}
@@ -1817,16 +2645,38 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
     # 固定名字呼唤 / 人设问答走预设答案，不参与关键词或 LLM 分类。
     preset_answer = _preset_answer(payload.get("text", ""))
     other_name_call = _detect_other_name_call(payload.get("text", ""))
+    llm_slots: dict = {}
+    routing_outfit = None
+
+    def classify_with_outfit():
+        """带当前方案上下文裁决——指代消解的关键入口。"""
+        nonlocal llm_slots, routing_outfit
+        routing_outfit = _current_outfit(db, session)
+        verdict = _classify_verdict(payload.get("text", ""), _routing_context(routing_outfit))
+        llm_slots = verdict.get("slots") or {}
+        return verdict["intent"]
+
     if _awaiting_clarify and action == "auto":
-        # 正在等澄清回答：跳过预设/呼唤/域外三类短路，原文一律先当回答处理。
-        # 「看演唱会」会被 _detect_other_name_call 误判成 name-call 直接拒答。
-        action = "free_text"
+        # 正在等澄清回答：跳过预设/呼唤/域外三类短路，原文先当回答处理。
+        # 例外①：点名单品吐槽（「毛线帽怪怪的」）是微调，不能当场合回答后重出三套。
+        # 例外②：用户改口给出带目的地的旅游请求（「后天去北京出差穿什么」），
+        #        该切回旅游链路，不能被当成一个「出差」场合回答掉。
+        _now_text = payload.get("text", "")
+        action = (classify_with_outfit()
+                  if (_detect_refine(_now_text)
+                      or (_detect_travel(_now_text) and _extract_dest_city(_now_text)))
+                  else "free_text")
     elif preset_answer:
         action = "persona"
     elif other_name_call:
         action = "off_topic"
     elif action == "auto":
-        action = _classify_intent(payload.get("text", ""))
+        # 性能短路：明确的首次穿搭方案请求无需 LLM 裁决意图，直接判 recommend，
+        # 省一次 classify 往返（约 0.85s）。条件极保守，见 _fast_recommend。
+        if _fast_recommend(payload.get("text", "")):
+            action = "recommend"
+        else:
+            action = classify_with_outfit()
         if _awaiting_clarify and action in ("off_topic", "knowledge", "free_text", "echo"):
             action = "free_text"
         # 能力白名单门禁：本地没明确在域/域外的模糊问题，让 LLM 按五项能力判一次。
@@ -1834,12 +2684,30 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         if (action in ("knowledge", "free_text") and not _awaiting_clarify
                 and _domain_allows(payload.get("text", "")) is False):
             action = "off_topic"
-        if action == "refine":
-            payload = {**payload, "refine": _detect_refine(payload.get("text", ""))}
-        if action == "lock":
-            payload = {**payload, "lock": _detect_lock(payload.get("text", ""))}
-        if action == "augment":
-            payload = {**payload, "augment": _detect_add(payload.get("text", ""))}
+
+    # 本地词表抽槽位作兜底，LLM 槽位有证据时覆盖（2026-12-01 起）
+    if action == "refine" and not payload.get("refine"):
+        payload = {**payload, "refine": _detect_refine(payload.get("text", ""))}
+    if action in ("lock", "accept") and not payload.get("lock"):
+        payload = {**payload, "lock": _detect_lock(payload.get("text", ""))}
+    if action == "augment" and not payload.get("augment"):
+        payload = {**payload, "augment": _detect_add(payload.get("text", ""))}
+    if action == "recolor" and not payload.get("recolor"):
+        payload = {**payload, "recolor": _detect_recolor(payload.get("text", "")) or {}}
+    if llm_slots:
+        payload = _merge_llm_slots(payload, action, llm_slots, db,
+                                   session.user_id, routing_outfit or _current_outfit(db, session))
+
+    # 离线兜底：本地词表抽到子类但方案里根本没有这件时，不能静默换成同品类第一件
+    # （「毛线帽怪怪的」把围巾换掉）。带上 name_hint 让引擎走「这套里没有它」分支；
+    # 「把鞋换成靴子」这类带目标动词的句子不动，sub 是目标不是原单品。
+    if action == "refine" and not llm_slots:
+        _info = dict(payload.get("refine") or {})
+        _sub = _info.get("sub_category")
+        _text = payload.get("text", "")
+        if _sub and not any(v in _text for v in ("换成", "改成", "换为", "替换为")):
+            _info.setdefault("name_hint", _sub)
+            payload = {**payload, "refine": _info}
 
     # 澄清回答回收：上一轮问了「什么场合/多少度」，用户答「聚会」「18-25℃」这类词
     # 常被判成 free_text。这里把场合/温度写回 session，避免下一轮又缺信息无限反问。
@@ -1879,6 +2747,9 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
                 _temp = _match_temperature(text_now)
                 if _temp is not None and (_pending or _classify_intent(text_now) in ("free_text", "echo")):
                     session.weather_temp = _temp
+                    # 用户口述单一温度：早晚按同一温度保守处理，低温规则照样生效
+                    session.weather_temp_min = _temp
+                    session.weather_temp_max = _temp
                     session.weather_source = session.weather_source or "clarify"
                     if action in ("free_text", "echo", "recommend", "weather"):
                         action = "recommend"
@@ -1908,7 +2779,8 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         session_id=session_id,
         role="user",
         action=action,
-        content=payload.get("text", ""),
+        content=(payload.get("text") or payload.get("display_text")
+                 or _USER_ACTION_LABELS.get(action, "")),
         payload=payload,
     )
     db.add(msg)
@@ -1930,41 +2802,123 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
             "remaining_count": session.remaining_count,
         })
 
+    # third_party_wardrobe：对象归属明确属于他人时，绝不拿当前用户衣橱生成方案。
+    # 这是产品行为而非暖场文案——本地门控定义，不依赖 LLM 是否输出新标签。
+    if action == "third_party_wardrobe":
+        who = _detect_third_party(text_now) or "对方"
+        content = (
+            f"这里要先说清楚：这份衣橱只属于你本人，我没法直接用你的衣服给{who}生成个性化搭配。"
+            "身材比例、肤色和风格偏好都不一样，硬套容易搭错。\n\n"
+            "先给你几条通用思路：\n"
+            "1. 先看体型定版型：肩宽选落肩或正肩，梨形身材上浅下深、用直筒或阔腿平衡。\n"
+            "2. 再看场合定正式度：通勤以西装、衬衫、直筒裤为骨架，休闲再加针织和运动鞋。\n"
+            "3. 按肤色挑颜色：暖皮偏米棕卡其，冷皮偏黑白蓝灰，先用中性色打底再点缀。\n\n"
+            f"如果你真想按{who}的实际情况细搭，可以让对方也建立一份个人资料和衣橱，我再分别帮你们搭。"
+        )
+        agent_msg = ChatMessage(
+            message_id=utils.gen_id("m"), session_id=session_id, role="agent",
+            action="third_party_wardrobe", content=content, payload={"preset": True},
+        )
+        db.add(agent_msg)
+        db.commit()
+        return ok(data={
+            "message_id": agent_msg.message_id, "role": "agent",
+            "action": "third_party_wardrobe", "content": content,
+            "outfits": [], "passages": [], "llm_enabled": config.is_llm_enabled(),
+            "answer_source": "preset", "degraded": False, "degraded_reason": "",
+            "remaining_count": session.remaining_count,
+        })
+
+    # selection_advice：选款咨询走知识链路 + 衣橱映射，不出整套卡片、不反问场合。
+    if action == "selection_advice":
+        payload = {**payload, "selection_advice": True}
+        action = "knowledge"
+
     # 旅游场景：目的地未来天气驱动推荐。
     # 用户去的是另一座城市，绝不能用当前城市的实时天气，也不用前端传来的天气。
     travel_info: dict | None = None
+    travel_llm_timeout: float | None = None
     if action == "travel":
+        _t0 = time.perf_counter()
+        _stages: dict[str, float] = {}
+        _s = time.perf_counter()
         dest = _extract_dest_city(text_now)
+        _stages["dest_parse_ms"] = round((time.perf_counter() - _s) * 1000, 1)
         if not dest:
             # 与上面的澄清卡同理：先写 travel_pending，再提交，否则下一句补城市时收不到状态
             _resp = _travel_clarify_response(session, text_now)
             db.commit()
             return ok(data=_resp)
-        days = _extract_travel_days(text_now) or int(constraints.get("travel_days", 3))
-        forecast = _fetch_forecast(dest, days)
+
+        # 出发日期和持续天数是两件事：「后天去北京出差」= 2 天后出发、未说几天 → 首日方案
+        offset = _extract_departure_offset(text_now) or 0
+        days = _extract_travel_days(text_now)
+        if llm_slots.get("days"):
+            days = min(14, max(1, int(llm_slots["days"])))
+        request_days = min(16, max(1, days + offset))
+
+        # 剩余总时限下传：天气最多 5s，不启动假取消的线程池；不够就缩短等待/放弃重试
+        _elapsed = time.perf_counter() - _t0
+        forecast_budget = max(1.5, min(_TRAVEL_FORECAST_BUDGET,
+                                       _TRAVEL_TOTAL_BUDGET - _elapsed))
+        _s = time.perf_counter()
+        forecast = _fetch_forecast(dest, request_days, timeout=forecast_budget)
+        _stages["forecast_fetch_ms"] = round((time.perf_counter() - _s) * 1000, 1)
+
+        # 只取出发日起的持续天数，不再把「后天出发」误当「从今天起聚合 3 天」
+        if forecast:
+            _all_days = forecast.get("days") or []
+            forecast = {**forecast, "days": _all_days[offset:offset + days]}
         summary = forecast_summary(forecast, days) if forecast else None
         if not summary:
-            # 抓不到未来天气时给明确提示，不伪造温度、也不回落到当前城市（会误导）
-            db.commit()
-            return ok(data={
-                "message_id": utils.gen_id("m"), "role": "agent", "action": "echo",
-                "content": (f"暂时取不到 {dest} 未来 {days} 天的天气，怕给你搭错，"
-                            f"请稍会儿再试或换个城市。"),
-                "outfits": [], "remaining_count": session.remaining_count,
-            })
+            # 抓不到实时预报：用可解释的季节估算继续出方案，明确标注非实时，
+            # 不再空卡，也不回落到当前城市天气（会误导）。
+            est = _season_estimate(dest, offset)
+            summary = {
+                "city": dest,
+                "temp": est["temp"], "temp_min": est["temp_min"],
+                "temp_max": est["temp_max"],
+                "rain": "未知", "rain_probability": None,
+                "source": "season-estimate", "day_count": days,
+                "start_date": None, "end_date": None,
+                "estimated": True, "month": est["month"],
+            }
+            _stages["season_fallback"] = 1
+
+        _departure_words = {0: "今天", 1: "明天", 2: "后天", 3: "大后天"}
+        _dw = _departure_words.get(offset, f"{offset}天后")
+        summary["departure_label"] = (
+            f"{_dw}（出发首日）" if days == 1 else f"{_dw}起 {days} 天")
+        summary["departure_offset"] = offset
+
         # 用目的地代表温度覆盖会话天气（26℃ 法按体感均温计算）
         session.weather_city = summary["city"]
         session.weather_temp = summary["temp"]
+        # 旅游按未来几天的真实温差判定低温，不能只看代表温度
+        session.weather_temp_min = summary.get("temp_min")
+        session.weather_temp_max = summary.get("temp_max")
         session.weather_rain = summary["rain"]
         session.weather_rain_prob = summary["rain_probability"]
-        session.weather_source = "travel-forecast"
+        session.weather_source = ("travel-season-estimate" if summary.get("estimated")
+                                  else "travel-forecast")
         session.occasion = session.occasion or "旅游"
         travel_info = summary
         # 清掉等待标记，记录旅游上下文供回复文案标注
         constraints["travel_pending"] = False
         constraints["travel_days"] = days
+        constraints["travel_departure_offset"] = offset
         constraints["travel"] = summary
         session.constraints = constraints
+        # LLM 文案只拿剩余时间；超时由 _run_recommend 内的模板回复兜底
+        travel_llm_timeout = max(2.0, min(
+            config.LLM_TIMEOUT, _TRAVEL_TOTAL_BUDGET - (time.perf_counter() - _t0)))
+        _stages["total_ms"] = round((time.perf_counter() - _t0) * 1000, 1)
+        _TRAVEL_LOG.info(
+            "travel_stage session=%s city=%s offset=%s days=%s forecast_days=%s "
+            "source=%s estimated=%s stages=%s",
+            session_id, dest, offset, days, request_days,
+            summary.get("source"), bool(summary.get("estimated")), _stages,
+        )
         action = "recommend"  # 转入既有推荐链路，ctx/过滤/打分/文案全部复用
 
     # 出方案类动作：先确定本次会话天气，再判断澄清与推荐。
@@ -1977,6 +2931,11 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
                 and str(passed_w.get("source", "")).startswith("open-meteo")):
             session.weather_city = passed_w.get("city") or session.weather_city
             session.weather_temp = passed_w.get("temp")
+            # 前端传来的温差一起落库；老前端没传则保留会话原值，不臆造
+            if passed_w.get("temp_min") is not None:
+                session.weather_temp_min = passed_w.get("temp_min")
+            if passed_w.get("temp_max") is not None:
+                session.weather_temp_max = passed_w.get("temp_max")
             session.weather_rain = passed_w.get("rain") or "未知"
             session.weather_rain_prob = passed_w.get("rain_probability")
             session.weather_source = "realtime"
@@ -2063,7 +3022,9 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
     # 前端对 constraint_updated 没有二次请求逻辑——旧实现只回一句「重新推荐中...」
     # 就返回空卡，用户永远等不到新方案（Q18）。改为写入约束后直接转入 recommend
     # 重算并出卡，文案作为约束说明拼在推荐结果前面。
-    constraint_note = ""
+    # 换色但没有锁定套时，转成推荐并把说明带到推荐文案里
+    recolor_note = ""
+    constraint_note = recolor_note
     if action == "exclude_color":
         colors = payload.get("colors", [])
         _cur = list((session.constraints or {}).get("exclude_colors") or [])
@@ -2119,8 +3080,18 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         if config.is_llm_enabled():
             content = llm_trend(query, history=history)
         if not content:
+            # 模型欠费/超时/无 key 时不能甩「无法获取」——本地已采集的中文趋势卡
+            # 足够回答。只复述库内内容，不编造。
+            try:
+                rows = (db.query(FashionInspo)
+                          .order_by(FashionInspo.fetched_at.desc())
+                          .limit(120).all())
+                content = _trend_offline_text(rows, query, _trend_query_tags(query))
+            except Exception:
+                content = None
+        if not content:
             content = (
-                "我暂时没法获取实时时尚资讯（模型未启用或调用失败）。"
+                "我暂时没法获取实时时尚资讯。"
                 "可以换个具体一点的问题，比如「今年流行什么颜色」或「通勤怎么穿显高级」，"
                 "我会基于穿搭知识为你分析。"
             )
@@ -2162,6 +3133,12 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         if _vibe_note:
             _ctx_lines.append(f"用户对氛围的落位要求：{_vibe_note}")
         _ctx_lines.extend(_closet_inventory_context(_item_dicts(db, session.user_id)))
+        if payload.get("selection_advice"):
+            _ctx_lines.append(
+                "【本轮任务：选款咨询】先直接回答适合什么版型、长度、肩线等选款原则，"
+                "再从上面的衣橱清单里点出最接近的几件作为可选参考；"
+                "不要生成整套穿搭方案，也不要反问场合。"
+            )
         _closet_context = "\n".join(_ctx_lines)
         query = payload.get("text", "")
         if not query:
@@ -2204,12 +3181,15 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         if llm_on:
             answer = ask(query, passages, history=history, context=_closet_context)
             if answer is None and passages:
+                # 重试超时封顶：原始 1.5×LLM_TIMEOUT 在 25s 配置下最坏 25+37.5=62.5s，
+                # 用户遇到模型抖动会干等一分钟。封顶 30s 后最坏 25+30=55s，且可通过
+                # 下调 LLM_TIMEOUT 进一步控制；正常首调失败多为快速报错，不会走到满额。
                 answer = ask(query, passages, history=history, context=_closet_context,
-                             timeout=config.LLM_TIMEOUT * 1.5)
+                             timeout=min(config.LLM_TIMEOUT * 1.5, 30))
 
         content = ""
         if answer:
-            content = answer["answer"]
+            content = normalize_answer_text(answer["answer"])
         elif passages:
             content = "我找到以下参考资料：\n" + "\n\n".join(
                 f"[{i+1}] {p['title']}\n{p['text'][:300]}...\n出处：{p['source']}"
@@ -2392,6 +3372,50 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
             "remaining_count": session.remaining_count,
         })
 
+    # recolor：「整体颜色有些单调」= 直接换 SKU 的颜色，不重新出三套，
+    # 更不回「请输入推荐」——界面根本没有推荐按钮（2026-12-01 Vivian 拍板）。
+    if action == "recolor":
+        info = payload.get("recolor") or {}
+        base = _load_base_outfit(db, session, info.get("index"))
+        if not base:
+            # 没有锁定套可改：直接按色调偏好重新搭一套，不空回复
+            if info.get("tone") in ("亮色", "暗色"):
+                session.temp_pref_color = info["tone"]
+            recolor_note = constraint_note = (
+                "还没有锁定方案，先按你说的色调搭一套，之后可以接着让我换色：\n")
+            action = "recommend"
+        else:
+            all_items = _item_dicts(db, session.user_id)
+            ctx = _make_ctx(session, user)
+            eng = request.app.state.engine
+            res = eng.recolor(base.get("items", []), all_items, ctx,
+                              tone=info.get("tone", ""),
+                              color_hints=info.get("colors") or [])
+            if not res.get("outfit"):
+                db.commit()
+                return ok(data={
+                    "message_id": utils.gen_id("m"), "role": "agent", "action": "recolor",
+                    "content": res.get("reason", "暂时没有能换色的单品。"),
+                    "outfits": [], "remaining_count": session.remaining_count,
+                })
+            resp = eng.to_response(res["outfit"])
+            cons = dict(session.constraints or {})
+            cons["locked_outfit"] = resp
+            session.constraints = cons
+            content = f"已调整色调：{res['outfit']['reason']['summary']}"
+            agent_msg = ChatMessage(
+                message_id=utils.gen_id("m"), session_id=session_id, role="agent",
+                action="recolor", content=content,
+                outfits=[resp["outfit_id"]], payload={"outfits": [resp]},
+            )
+            db.add(agent_msg)
+            db.commit()
+            return ok(data={
+                "message_id": agent_msg.message_id, "role": "agent", "action": "recolor",
+                "content": content, "outfits": [resp],
+                "remaining_count": session.remaining_count,
+            })
+
     if action == "refine":
         info = payload.get("refine") or {}
         base = _load_base_outfit(db, session, info.get("index"))
@@ -2407,7 +3431,8 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         ctx = _make_ctx(session, user)
         eng = request.app.state.engine
         res = eng.refine(base.get("items", []), info.get("category"), all_items, ctx,
-                         sub_category=info.get("sub_category"))
+                         sub_category=info.get("sub_category"),
+                         name_hint=info.get("name_hint"))
 
         if not res.get("outfit"):
             db.commit()
@@ -2418,9 +3443,13 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
             })
 
         outfit = res["outfit"]
-        outfit["reason"] = {"summary": f"在「{base.get('outfit_id', '')[:6]}」这套基础上，"
-                                       f"把「{res['from_name']}」换成了「{res['to_name']}」。",
-                            "points": res.get("points", [])}
+        if res.get("from_name"):
+            _summary = f"在「{base.get('outfit_id', '')[:6]}」这套基础上，" \
+                       f"把「{res['from_name']}」换成了「{res['to_name']}」。"
+        else:
+            _summary = f"这套里没有可替换的「{info.get('name_hint') or info.get('category') or '单品'}」，" \
+                       f"按天气补上了「{res['to_name']}」。"
+        outfit["reason"] = {"summary": _summary, "points": res.get("points", [])}
         resp = eng.to_response(outfit)
         # 同步锁定态到替换后的这套，支持「换鞋→再加个包」连续微调
         cons = dict(session.constraints or {})
@@ -2430,7 +3459,10 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         agent_msg = ChatMessage(
             message_id=utils.gen_id("m"), session_id=session_id, role="agent",
             action="refine",
-            content=f"保留其余 {res['kept_count']} 件，把「{res['from_name']}」换成了「{res['to_name']}」。",
+            content=(f"保留其余 {res['kept_count']} 件，把「{res['from_name']}」换成了「{res['to_name']}」。"
+                     if res.get("from_name") else
+                     f"这套里没有「{info.get('name_hint') or info.get('category') or '那件单品'}」，"
+                     f"按天气补上了「{res['to_name']}」。"),
             outfits=[resp["outfit_id"]], payload={"outfits": [resp]},
         )
         db.add(agent_msg)
@@ -2461,13 +3493,14 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
             "message_id": utils.gen_id("m"),
             "role": "agent",
             "action": "echo",
-            "content": "已收到，请输入「推荐」或点击推荐按钮获取搭配。",
+            "content": "没太理解这句。可以直接说「换个颜色」「加个配饰」「换成裙子」或「重新推荐一套」，我接着在这套上改。",
             "outfits": [],
             "remaining_count": session.remaining_count,
         })
 
     outfits, content = _run_recommend(db, request, session, user,
-                                     user_text=payload.get("intent") or payload.get("text", ""))
+                                     user_text=payload.get("intent") or payload.get("text", ""),
+                                     llm_timeout=travel_llm_timeout)
     if constraint_note:
         content = constraint_note + content
 
@@ -2708,7 +3741,8 @@ def send_message_stream(session_id: str, user_id: str,
             except Exception:
                 answer_source, degraded, reason = "passages", True, "stream_failed"
 
-        content = "".join(collected).strip()
+        # 入库与回显都用同一份清洗后的正文，避免「屏幕上一套、历史里一套」
+        content = normalize_answer_text("".join(collected))
         if not content:
             if passages:
                 content = "\n\n".join(
@@ -2722,6 +3756,7 @@ def send_message_stream(session_id: str, user_id: str,
                            "我会结合天气和你的衣橱来答。")
                 answer_source, degraded, reason = "none", True, "no_answer"
             yield _sse({"type": "delta", "text": content})
+            content = normalize_answer_text(content)
 
         message_id = utils.gen_id("m")
         db2 = SessionLocal()
@@ -2741,7 +3776,8 @@ def send_message_stream(session_id: str, user_id: str,
 
         yield _sse({"type": "done", "message_id": message_id,
                     "answer_source": answer_source, "degraded": degraded,
-                    "degraded_reason": reason, "remaining_count": remaining})
+                    "degraded_reason": reason, "remaining_count": remaining,
+                    "content": content})
 
     return StreamingResponse(_gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",

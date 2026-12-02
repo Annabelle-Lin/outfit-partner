@@ -6,6 +6,7 @@
 - /health 健康检查，给部署（S5）做存活探测
 - 挂载前端静态页面（frontend/），实现前后端一体化调试
 """
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -30,8 +31,11 @@ async def lifespan(app: FastAPI):
     init_db()
     app.state.engine = RecommendEngine(rule_repo)
     app.state.kb = KnowledgeIndex().load()
+    # 常驻城市天气：启动即预热一轮，之后每 30 分钟刷新。
+    # 后台任务不阻塞服务就绪；关闭时取消，避免进程退出时还在跑外部请求。
+    prefetch_task = asyncio.create_task(weather.prefetch_loop())
     yield
-    # 关闭：暂无清理逻辑
+    prefetch_task.cancel()
 
 
 app = FastAPI(
@@ -54,6 +58,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# HTML 一律不缓存：前端是单文件 index.html，没有构建链和版本化文件名。
+# 浏览器若用旧 ETag 命中缓存，会继续跑修好前的 JS（典型症状：天气卡空白），
+# 用户硬刷新前看不到任何修复。静态图片等资源仍保留正常缓存。
+@app.middleware("http")
+async def _no_cache_html(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".htm")):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
 app.include_router(user.router, prefix="/api/v1/user", tags=["用户模块"])
 app.include_router(clothing.router, prefix="/api/v1/clothing", tags=["衣物模块"])
 app.include_router(weather.router, prefix="/api/v1/weather", tags=["天气模块"])
@@ -61,7 +76,7 @@ app.include_router(chat.router, prefix="/api/v1/chat", tags=["对话 Agent（核
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["反馈模块"])
 app.include_router(purchase.router, prefix="/api/v1/purchase", tags=["购前评估模块"])
 app.include_router(upload.router, prefix="/api/v1/upload", tags=["图片上传"])
-app.include_router(fashion.router, prefix="/api/v1/fashion", tags=["时尚资讯"])
+app.include_router(fashion.router, prefix="/api/v1/fashion", tags=["时尚资讯模块"])
 
 
 @app.get("/health", tags=["运维"])

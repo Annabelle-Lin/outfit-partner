@@ -30,6 +30,10 @@ ENV/
 data/uploads/*
 !data/uploads/.gitkeep
 
+# 天气运行时缓存（重启后可继续兜底，但不入库）
+data/weather_cache.json
+data/weather_cache.json.tmp
+
 # 项目自带的示例数据目录按需保留；如果你不想提交示例图片，取消下一行注释
 # 衣橱示例数据/
 

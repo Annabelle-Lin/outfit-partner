@@ -139,7 +139,8 @@ legal = [o for o in allc if eng._hard_filter(o, ctx)]
 probe = legal[0]
 s, details = eng._score(probe, ctx)
 vs = eng._visual_scores(probe)
-ck("明细恰好三条", len(vs) == 3, len(vs))
+ck("明细至少五条（V001-V005）", len(vs) >= 5, len(vs))
+ck("含 V004 风格一致性与 V005 鞋履调性", {"V004", "V005"} <= {v["rule_id"] for v in vs})
 ck("每条带 shadow 标记", all(v.get("shadow") is True for v in vs))
 ck("字段齐全", all({"rule_id", "name", "delta", "reason", "shadow"} <= set(v) for v in vs))
 sids = {d["rule_id"] for d in details}

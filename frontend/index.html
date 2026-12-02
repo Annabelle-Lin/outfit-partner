@@ -95,6 +95,9 @@ body::after{
   border:1px solid transparent;
 }
 .nav-item svg{width:19px;height:19px;flex:none;opacity:.85}
+/* 衣架挂衣图标：用 PNG 作 mask，颜色跟随 currentColor，尺寸对齐原 svg */
+.ico-hanger{display:inline-block;flex:none;background-color:currentColor;-webkit-mask:url('/hanger-shirt.png') center/contain no-repeat;mask:url('/hanger-shirt.png') center/contain no-repeat;vertical-align:middle}
+.nav-item .ico-hanger{width:19px;height:19px;opacity:.85}
 .nav-item:hover{background:rgba(255,255,255,.05);color:#F1F1FA}
 .nav-item.active{
   background:linear-gradient(90deg,rgba(124,108,240,.22),rgba(124,108,240,.05));
@@ -274,6 +277,7 @@ h1.page-title{font-family:var(--serif);font-size:34px;font-weight:600;letter-spa
 .entry-card:hover{transform:translateY(-3px);box-shadow:var(--shadow-md)}
 .entry-ico{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;flex:none}
 .entry-ico svg{width:22px;height:22px}
+.entry-ico .ico-hanger{width:22px;height:22px}
 .entry-txt .t{font-family:var(--serif);font-size:16px;font-weight:600}
 .entry-txt .d{font-size:12px;color:var(--ink-3)}
 
@@ -353,6 +357,13 @@ h1.page-title{font-family:var(--serif);font-size:34px;font-weight:600;letter-spa
 .msg-bubble .ans-head:first-child{margin-top:0}
 .msg-bubble .ans-head::before{content:'';display:inline-block;width:3px;height:13px;background:var(--clay-deep,#b4623a);border-radius:2px;margin-right:7px;vertical-align:-1px}
 .msg-bubble .ans-ref{font-size:10px;color:var(--ink-3,#9a948c);vertical-align:super;margin-left:1px}
+.msg-bubble .ans-p strong,.msg-bubble .ans-item strong{font-weight:700;color:var(--clay-deep,#b4623a)}
+.msg-bubble .ans-item{margin:0 0 9px}
+.msg-bubble .ans-item:last-child{margin-bottom:0}
+.msg-bubble .ans-num{display:inline-block;min-width:22px;color:var(--clay-deep,#b4623a);font-weight:700}
+.msg-refs{margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#e2ddd4);font-size:12px;color:var(--ink-3);line-height:1.5}
+.msg-refs b{display:block;margin-bottom:4px}
+.msg-refs-row{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
 .msg.user .msg-bubble{background:var(--ink);color:#F1F1FA;border-color:var(--ink)}
 .chat-outfit{margin-top:12px;display:grid;gap:10px;max-width:480px}
 .chat-outfit-card{background:var(--card-2);border:1px solid var(--line-soft);border-radius:14px;padding:14px}
@@ -440,6 +451,7 @@ h1.page-title{font-family:var(--serif);font-size:34px;font-weight:600;letter-spa
 .bottomnav{display:none;position:fixed;bottom:0;left:0;right:0;z-index:40;background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-top:1px solid var(--line-soft);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
 .bottomnav .bn{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;border-radius:10px;cursor:pointer;color:var(--ink-3);font-size:10px;font-weight:600;transition:.15s}
 .bottomnav .bn svg{width:21px;height:21px}
+.bottomnav .bn .ico-hanger{width:21px;height:21px}
 .bottomnav .bn.active{color:var(--clay)}
 
 /* 登录 / 首次资料页隐藏外壳 */
@@ -683,6 +695,7 @@ body.gate .topbar{display:none}
   padding:10px 12px;gap:10px;
 }
 .nav-item svg{width:17px;height:17px}
+.nav-item .ico-hanger{width:17px;height:17px}
 .nav-item:hover{background:rgba(255,255,255,.16);color:#fff}
 .nav-item.active{
   background:rgba(255,255,255,.94)!important;border-color:rgba(255,255,255,.9)!important;
@@ -885,6 +898,8 @@ h1.page-title{font-size:32px;color:var(--ink);letter-spacing:.4px}
 .cat-card{padding:18px;border-radius:var(--r-md)}
 .cat-card:hover{transform:translateY(-4px);box-shadow:var(--shadow-md)}
 .cat-card .c-ico{width:50px;height:50px;border-radius:16px;background:linear-gradient(150deg,#EDE7FF,#E1EEFF)}
+/* 选中态图标描边反白：PNG 线条不跟随 currentColor，统一用滤镜翻白 */
+.sub-card.on .s-ico,.cat-card.on .c-ico img{filter:brightness(0) invert(1)}
 .sub-card{border-radius:16px}
 .filter-bar{margin:24px 0 16px}
 .garment-grid{gap:18px}
@@ -1219,6 +1234,7 @@ body.gate .app{
 #view-home > .entry-grid .entry-card:hover{transform:translateY(-2px)}
 #view-home > .entry-grid .entry-ico{width:34px;height:34px;flex:none;border-radius:12px;margin:0}
 #view-home > .entry-grid .entry-ico svg{width:17px;height:17px}
+#view-home > .entry-grid .entry-ico .ico-hanger{width:17px;height:17px}
 #view-home > .entry-grid .entry-txt .t{font-size:12px;font-weight:700}
 #view-home > .entry-grid .entry-txt .d{font-size:9px;color:#A29BC4}
 
@@ -1514,10 +1530,10 @@ body.gate .main::after{opacity:1}
 /* 搜索框没了之后，铃铛和头像靠回右上角 */
 .js-top-right{margin-left:auto}
 
-/* ===== 今遂 UI v5：我的衣橱板块 → 时尚资讯板块 ===== */
+/* ===== 每日一条 · 时尚审美资讯 ===== */
 /* 旧板块整体隐藏（DOM 已替换为 js-trend，这里兜底防止任何残留显示） */
 .js-home-bottom{display:none!important}
-/* 时尚资讯卡：占据原「我的衣橱」的网格位（左列），竖排资讯列表 */
+/* 面板：占据原「我的衣橱」的网格位（左列），里面只放一张大图详解卡 */
 .js-trend{
   background:rgba(255,255,255,.80);backdrop-filter:blur(14px);
   border:1px solid rgba(255,255,255,.94);border-radius:var(--r-lg);
@@ -1528,43 +1544,57 @@ body.gate .main::after{opacity:1}
 }
 .js-trend-row{
   flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;
-  overflow-y:auto;padding-right:2px;scrollbar-width:thin;
 }
+/* 单条大卡：左竖图完整显示 + 右图文详解，外框尺寸保持不变，点击跳原文 */
 .js-trend-card{
-  display:flex;gap:10px;align-items:center;cursor:pointer;flex:none;
-  background:rgba(255,255,255,.88);border:1px solid rgba(230,226,246,.78);
-  border-radius:14px;padding:8px 10px;transition:.18s;
+  display:grid;grid-template-columns:40% minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr);column-gap:10px;
+  cursor:pointer;flex:1;min-height:0;
+  background:rgba(255,255,255,.92);border:1px solid rgba(230,226,246,.78);
+  border-radius:18px;padding:10px;transition:.18s;overflow:hidden;
 }
-.js-trend-card:hover{transform:translateX(3px);border-color:rgba(139,121,240,.42);box-shadow:0 8px 18px rgba(110,94,210,.10)}
-.js-trend-card img{
-  width:56px;height:46px;object-fit:cover;border-radius:9px;flex:none;
-  background:#EFECFA;display:block;
+.js-trend-card:hover{border-color:rgba(139,121,240,.42);box-shadow:0 12px 26px rgba(110,94,210,.13)}
+/* 图片框按竖图比例成形，整张图完整放进框里，不再裁掉模特 */
+.js-trend-card .js-trend-hero{
+  grid-column:1;grid-row:1/4;align-self:center;
+  width:100%;aspect-ratio:2/3;max-height:100%;overflow:hidden;
+  border-radius:12px;background:#EFECFA;
+  display:flex;align-items:center;justify-content:center;
 }
-.js-trend-card .tt{flex:1;min-width:0}
+.js-trend-card .js-trend-hero img{
+  width:100%;height:100%;object-fit:contain;display:block;background:#F3F0FC;
+}
+.js-trend-card .tt{grid-column:2;grid-row:1;min-width:0;padding:2px 2px 0}
 .js-trend-card .t{
-  font-size:11.5px;font-weight:600;color:#4A4278;line-height:1.4;height:32px;overflow:hidden;
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  font-size:18px;font-weight:700;color:#463C78;line-height:1.4;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
-.js-trend-card .s{font-size:9.5px;color:#8B84B8;margin-top:3px;letter-spacing:.4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.js-trend-card .s b{color:#8B79F0;text-transform:uppercase;margin-right:6px;font-weight:700}
-.js-trend-loading{font-size:11.5px;color:#8B84B8;padding:16px 2px}
-
-/* ===== 今遂 UI v5c：资讯压扁 + 快捷功能放大 + 天气归位 + Hero 纯色底 ===== */
-
-/* ① 时尚资讯：压扁条目，默认只显示 3 条，其余折叠进「更多」 */
-.js-trend-card{padding:9px 12px;gap:11px;border-radius:14px}
-.js-trend-card img{width:42px;height:42px;border-radius:10px}
-.js-trend-card .t{font-size:12px;-webkit-line-clamp:1}
-.js-trend-card .s{font-size:9px;margin-top:2px}
-.js-trend-card.is-more{display:none}
-.js-trend-card.expanded{display:flex}
-.js-trend-more{
-  margin-top:10px;align-self:flex-start;
-  font-size:11px;font-weight:700;color:#7A6CB0;letter-spacing:1px;
-  background:rgba(139,121,240,.10);border:1px solid rgba(139,121,240,.24);
-  border-radius:99px;padding:6px 16px;cursor:pointer;transition:.18s;
+.js-trend-sum{
+  font-size:13px;color:#6F68A0;line-height:1.55;margin-top:7px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
-.js-trend-more:hover{background:rgba(139,121,240,.20);color:#5B4C96}
+.js-trend-detail{
+  grid-column:2;grid-row:2;align-self:start;
+  margin:10px 0 0;padding:12px 13px;border-radius:12px;
+  background:rgba(240,237,252,.72);border:1px solid rgba(224,218,248,.8);
+}
+.js-trend-detail .d{display:flex;gap:9px;line-height:1.65;font-size:13px;color:#5F5888}
+.js-trend-detail .d + .d{margin-top:11px}
+.js-trend-detail .k{
+  flex:none;font-weight:700;color:#7A62D6;background:rgba(139,121,240,.12);
+  border-radius:7px;padding:0 8px;font-size:12px;height:24px;line-height:24px;
+}
+.js-trend-detail .v{
+  flex:1;min-width:0;
+  display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;
+}
+.js-trend-card .s{
+  grid-column:2;grid-row:3;align-self:start;
+  font-size:11.5px;color:#8B84B8;margin:11px 2px 2px;letter-spacing:.4px;
+  display:flex;justify-content:space-between;gap:8px;
+}
+.js-trend-card .s b{color:#8B79F0;text-transform:uppercase;font-weight:700}
+.js-trend-loading{font-size:12px;color:#8B84B8;padding:16px 2px}
 
 /* ② 快捷功能：入口放大填充，图标和文字都升一档 */
 #view-home > .entry-grid{grid-template-columns:1fr;gap:12px;align-content:stretch}
@@ -1574,6 +1604,7 @@ body.gate .main::after{opacity:1}
 }
 #view-home > .entry-grid .entry-ico{width:52px;height:52px;border-radius:15px;flex:none}
 #view-home > .entry-grid .entry-ico svg{width:26px;height:26px}
+#view-home > .entry-grid .entry-ico .ico-hanger{width:26px;height:26px}
 #view-home > .entry-grid .entry-txt .t{font-size:15px;font-weight:700}
 #view-home > .entry-grid .entry-txt .d{font-size:11.5px;margin-top:3px}
 /* 好搭档卡：文字与吉祥物同步放大 */
@@ -1765,6 +1796,18 @@ h1.page-title{font-size:37px}
 /* 今日推荐：时尚资讯列表不再单独滚动，直接铺开展示 */
 .js-trend-row{flex:none;overflow:visible}
 
+/* ===== 侧栏底部个人资料卡片：只放大尺寸，保留原配色 ===== */
+.sidebar .sidebar-foot .user-chip{
+  border-radius:18px!important;padding:14px!important;gap:10px!important;
+  min-height:92px!important;box-shadow:0 10px 24px rgba(63,45,150,.14)!important;
+}
+.sidebar .sidebar-foot .avatar{
+  width:56px!important;height:56px!important;border-radius:14px!important;
+  background:#fff!important;box-shadow:0 4px 12px rgba(63,45,150,.18)!important;
+}
+.sidebar .sidebar-foot .name{font-size:17px!important;font-weight:700!important}
+.sidebar .sidebar-foot .meta{font-size:14px!important;line-height:1.45!important;letter-spacing:-.3px!important;white-space:nowrap!important}
+
 </style>
 </head>
 <body>
@@ -1787,7 +1830,7 @@ h1.page-title{font-size:37px}
         今日推荐
       </div>
       <div class="nav-item" data-view="wardrobe">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c-1 2-3 2.6-3 5a3 3 0 0 0 6 0c0-2.4-2-3-3-5Z"/><path d="M9 8v4l-2.5 8a2 2 0 0 0 1.9 2.6h7.2a2 2 0 0 0 1.9-2.6L15 12V8"/></svg>
+        <span class="ico-hanger"></span>
         电子衣橱
       </div>
       <div class="nav-item" data-view="chat">
@@ -2043,7 +2086,7 @@ h1.page-title{font-size:37px}
           </div>
           <div class="card entry-card" onclick="showView('wardrobe')">
             <div class="entry-ico" style="background:var(--sage-soft);color:#5E9A3A">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c-1 2-3 2.6-3 5a3 3 0 0 0 6 0c0-2.4-2-3-3-5Z"/><path d="M9 8v4l-2.5 8a2 2 0 0 0 1.9 2.6h7.2a2 2 0 0 0 1.9-2.6L15 12V8"/></svg>
+              <span class="ico-hanger"></span>
             </div>
             <div class="entry-txt"><div class="t">电子衣橱</div><div class="d">管理你的每一件衣物</div></div>
           </div>
@@ -2055,7 +2098,7 @@ h1.page-title{font-size:37px}
           </div>
         </div>
 
-        <!-- ===== v5 装饰层：时尚资讯板块（数据来自 /api/v1/fashion/inspo，Vogue/ELLE RSS 采集） ===== -->
+        <!-- ===== 每日一条装饰层：时尚审美资讯（数据来自 /api/v1/fashion/inspo，多源 RSS 采集） ===== -->
         <div class="js-trend">
           <div class="js-panel-head"><span><span class="ico">✦</span>时尚资讯</span><span class="js-panel-more">JINSUI · TRENDING</span></div>
           <div class="js-trend-row" id="js-trend-row">
@@ -2298,7 +2341,7 @@ h1.page-title{font-size:37px}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>今日
     </div>
     <div class="bn" data-view="wardrobe" onclick="showView('wardrobe')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c-1 2-3 2.6-3 5a3 3 0 0 0 6 0c0-2.4-2-3-3-5Z"/><path d="M9 8v4l-2.5 8a2 2 0 0 0 1.9 2.6h7.2a2 2 0 0 0 1.9-2.6L15 12V8"/></svg>衣橱
+      <span class="ico-hanger"></span>衣橱
     </div>
     <div class="bn" data-view="chat" onclick="showView('chat')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 0 1 4 17.2c-.9.4-1.8.5-3 .5H4l1.5-3A9 9 0 0 1 12 3Z"/><path d="M8 10h8M8 14h5"/></svg>对话
@@ -2698,7 +2741,8 @@ function subPng(sub){
     for(let j=0;j<list.length;j++){
       idx++;
       if(list[j] === sub){
-        return 'sub_icons/sub_' + (idx<10 ? '0'+idx : idx) + '.png';
+        /* ?v=2 强制绕过浏览器对旧 PNG 的缓存（图标已清理边缘残线） */
+        return 'sub_icons/sub_' + (idx<10 ? '0'+idx : idx) + '.png?v=2';
       }
     }
   }
@@ -3775,12 +3819,9 @@ function renderEvalResult(d, catLabel){
     const meta = items.map(function(it){
       return [it.category || '', it.color || ''].filter(Boolean).join(' · ');
     }).filter(Boolean).join('；');
-    const targetItem = items.filter(function(it){ return it.is_target; })[0] || items[0] || {};
-    const hex = (typeof COLOR_MAP === 'object' && COLOR_MAP[targetItem.color]) || '#999';
     const score = (typeof m.score === 'number' && isFinite(m.score)) ? m.score.toFixed(1) + ' 分' : '—';
     return '<div class="match-row" style="align-items:flex-start">'
       + '<div class="match-pct" style="min-width:64px;font-size:13px;white-space:nowrap">' + score + '</div>'
-      + '<div class="thumb" style="width:44px;height:44px;border-radius:10px;background:' + hex + ';flex:none"></div>'
       + '<div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14px;line-height:1.6">'
       + _esc(names.join(' + ') || '暂无单品明细') + '</div>'
       + '<div class="hint" style="margin-top:4px;line-height:1.6">' + _esc(meta || '搭配评分来自规则引擎') + '</div></div>'
@@ -3976,7 +4017,15 @@ async function _openHistorySession(sid){
         });
         return;
       }
-      const msgEl = addMsg(m.role === 'user' ? 'user' : 'ai', m.role === 'user' ? _esc(m.content || '') : _fmtAssistant(m.content || ''));
+      const who = m.role === 'user' ? 'user' : 'ai';
+      let content = m.content || '';
+      // 老会话里按钮型操作（首轮推荐/换一批）content 是空的，补一句人话，别再出现空白气泡
+      if (who === 'user' && !content){
+        const L = { recommend:'给我推荐一套穿搭', reject:'换一批', lock:'锁定这套',
+                    augment:'加一件配饰', refine:'换掉这件', recolor:'调整整体色调', compare:'对比一下' };
+        content = L[m.action] || '发起了一次操作';
+      }
+      const msgEl = addMsg(who, who === 'user' ? _esc(content) : _fmtAssistant(content));
       if (m.action === 'trend' && msgEl){
         const bubble = msgEl.querySelector('.msg-bubble');
         if (bubble){ try { _renderTrendImages(m.images, bubble); } catch (e) {} }
@@ -4550,7 +4599,10 @@ function _setWeatherStats(w){
     return;
   }
   const rainTxt = '降雨：' + (w.rain || '未知');
-  const srcTxt = (src.indexOf('open-meteo') === 0) ? '数据源 Open-Meteo' : '数据源未知';
+  // 常驻城市由后端提前抓好后存着，这里显示真实抓取时间，不把缓存伪装成实时
+  const upd = w.fetched_at ? (' · 更新 ' + w.fetched_at) : '';
+  const srcTxt = (src.indexOf('open-meteo') === 0)
+    ? ('数据源 Open-Meteo' + (w.stale ? '（缓存' + upd + '）' : upd)) : '数据源未知';
   box.innerHTML = '<div class="wstat">' + rainTxt + '</div>' +
                   '<div class="wstat">' + srcTxt + '</div>';
 }
@@ -4570,10 +4622,13 @@ function _setWeatherCond(w){
   const live = (src.indexOf('open-meteo') === 0);
   const cond = _wxText(w.weather_code);
   const rain = (w.rain && w.rain !== '无降雨') ? w.rain : '无降雨';
+  const staleTag = w.stale ? '（缓存）' : '';
+  // 首页横幅的 .weather-stats 被 CSS 隐藏，更新时间必须挂在这里才看得见
+  const updTag = w.fetched_at ? (' · 更新 ' + String(w.fetched_at).slice(-5)) : '';
   if (cond){
-    el.textContent = cond + ' · ' + rain;
+    el.textContent = cond + ' · ' + rain + staleTag + updTag;
   } else {
-    el.textContent = (live ? '实时天气' : '暂时无法获取实时天气') + ' · ' + rain;
+    el.textContent = (live ? '实时天气' : '暂时无法获取实时天气') + ' · ' + rain + staleTag + updTag;
   }
 }
 
@@ -4672,21 +4727,51 @@ async function _ensureUser(){
   return { ok: false };
 }
 
-async function _loadWeather(city){
-  const c = city || window.W_CITY || '上海';
+async function _loadWeather(city, preloaded){
+  const requested = city || window.W_CITY || '';
+  const c = requested || '上海';
   // 城市变了：上一个城市的天气快照与推荐会话都失效，必须重新生成
   if (W_WEATHER && W_WEATHER.city && W_WEATHER.city !== c){
     W_WEATHER = null;
     W_SESSION_ID = null;
     _clearChatSession();
   }
-  const r = await _api('/api/v1/weather?city=' + encodeURIComponent(c));
-  const w = r.data || {};
+  // 天气是时效性数据：首次拉取可能碰上后端外网抖动（~4s 超时）返回 unavailable。
+  // 一次失败就永久显示「无法获取」是错误体验——自动重试 2 次（600ms / 1200ms 退避），
+  // 击中 success 就立即返回；仍失败才如实展示不可用。
+  let w = null;
+  // 改城市时后端已同步抓好天气并随资料响应回传：直接渲染，零额外请求、零等待。
+  if (preloaded && preloaded.temp != null && (preloaded.source || '').indexOf('open-meteo') === 0){
+    w = preloaded;
+  }
+  const tries = [0, 600, 1200];
+  for (let i = 0; i < tries.length && !(w && w.temp != null); i++){
+    if (i > 0) await new Promise(function(res){ setTimeout(res, tries[i]); });
+    try {
+      // city 与 user_id 都带上：前端没读到资料城市时，后端按 user_id 自己取。
+      // 保留 `/api/v1/weather?city=` 这个契约锚点，city 为空时由后端回落资料城市。
+      const qCity = requested || (W_USER_ID ? '' : '上海');
+      const r = await _api('/api/v1/weather?city=' + encodeURIComponent(qCity) +
+        (W_USER_ID ? '&user_id=' + encodeURIComponent(W_USER_ID) : ''));
+      w = r.data || {};
+      // 拿到实时天气或明确的历史缓存（stale）都算可用，停止重试；两者都会渲染温度
+      if (w && w.temp != null && w.source && w.source.indexOf('open-meteo') === 0) break;
+    } catch (e) { w = null; }
+  }
+  w = w || { city: c, temp: null, source: 'unavailable' };
+  // 后端可能按 user_id 解析出资料里的城市，以返回值覆盖前端兜底值
+  const shownCity = (w && w.city) || c;
+  if (shownCity !== c && W_WEATHER && W_WEATHER.city !== shownCity){
+    W_WEATHER = null;
+    W_SESSION_ID = null;
+    _clearChatSession();
+  }
   // 缓存接口原始值：推荐与对话都从这里取，保证与侧边/首页天气卡片完全同源
   W_WEATHER = (w && w.temp != null) ? w : null;
   // 天气卡片城市名与常用城市保持一致
+  window.W_CITY = shownCity;
   const cityEl = document.getElementById('weather-city');
-  if (cityEl) cityEl.textContent = c;
+  if (cityEl) cityEl.textContent = shownCity;
   if (w.temp != null) _setTemp(w.temp);
   else {
     // 城市未识别等无温度场景：不显示伪造温度
@@ -4698,6 +4783,37 @@ async function _loadWeather(city){
   _setWeatherRange(w);
   _setWeatherStats(w);
   return w;
+}
+
+/* 天气自愈：外网抖动时启动那一次可能三次重试全失败。
+   失败后用 3/6/12 秒短间隔快速补取（覆盖「改城市那一刻恰好外部超时」），
+   成功后恢复 5 分钟巡检；切回标签页也立即重取。
+   这样新城市在十几秒内就会自动填上，不用等足 5 分钟或手动刷新整页。 */
+let _wxAutoTimer = null;
+function _watchWeather(){
+  if (_wxAutoTimer) return;
+  const BACKOFF = [3, 6, 12];  // 失败后的短重试间隔（秒）
+  let failStreak = 0;
+  const tryRefresh = async function(){
+    if (document.hidden) return;
+    const view = document.querySelector('.view.active');
+    if (!view || view.id !== 'view-home') return;
+    if (!window.W_CITY && !W_USER_ID) return;
+    let w = null;
+    try { w = await _loadWeather(window.W_CITY); } catch (e) {}
+    const ok = w && w.temp != null && (w.source || '').indexOf('open-meteo') === 0;
+    if (ok) failStreak = 0;
+    else failStreak++;
+    // 失败：短间隔退避重试；成功：恢复 5 分钟常规巡检
+    const delay = failStreak > 0
+      ? BACKOFF[Math.min(failStreak - 1, BACKOFF.length - 1)] * 1000
+      : 5 * 60 * 1000;
+    _wxAutoTimer = setTimeout(tryRefresh, delay);
+  };
+  _wxAutoTimer = setTimeout(tryRefresh, 10 * 1000);
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden){ clearTimeout(_wxAutoTimer); tryRefresh(); }
+  });
 }
 
 async function _loadGarments(){
@@ -4725,12 +4841,18 @@ async function _loadRecommend(){
       wp = _weatherPayload();
     } catch (e) { wp = null; }
   }
-  const body = { user_id: W_USER_ID, occasion: '通勤' };
+  // scene='home'：首页今日穿搭走「天气驱动」机制，完全不带场合。
+  // 后端据此把引擎 occasion 置空，场合硬过滤/正式度打分/场合理由点全部失效；
+  // AI 对话推荐不带 scene，仍是「场合 + 天气」。occasion 字段保留为空字符串，
+  // 仅为兼容旧接口结构的占位——首页不再预设「通勤」这种场合。
+  const body = { user_id: W_USER_ID, occasion: '', scene: 'home' };
   // 仍无天气时不传 weather，由后端按常用城市取；不伪造温度
   if (wp) body.weather = wp;
   const s = await _api('/api/v1/chat/session', _json(body));
   W_SESSION_ID = s.data.session_id;
-  const m = await _api('/api/v1/chat/' + W_SESSION_ID + '/message', _json({ action:'recommend', payload:{} }));
+  // preview:true 告诉后端这是首页泛化预览，跳过「先确认场合」的反问——
+  // 否则首页预置的 occasion 不算用户确认，会被判缺场合返回空方案（首页 0 套）。
+  const m = await _api('/api/v1/chat/' + W_SESSION_ID + '/message', _json({ action:'recommend', payload:{ preview:true, display_text:'给我推荐一套穿搭' } }));
   const outs = (m.data && m.data.outfits) || [];
   W_OUTFIT_IDS = outs.map(function(o){ return o.outfit_id; });
   // 始终以后端为准：空衣橱/无满足约束时清空旧数据，避免展示过期的演示方案
@@ -4774,6 +4896,9 @@ function _chatWeather(){
   if (W_WEATHER && W_WEATHER.temp != null){
     return {
       temp: W_WEATHER.temp,
+      // 早晚温差跟着接口原值一起走，低温硬规则据此判定，不能只看代表温度
+      tempMin: (W_WEATHER.temp_min != null) ? W_WEATHER.temp_min : null,
+      tempMax: (W_WEATHER.temp_max != null) ? W_WEATHER.temp_max : null,
       cond: (W_WEATHER.rain || '').trim(),
       rain: (W_WEATHER.rain || '').trim(),
       rainProb: (W_WEATHER.rain_probability != null) ? W_WEATHER.rain_probability : null,
@@ -4805,6 +4930,8 @@ function _weatherPayload(){
   return {
     city: w.city || window.W_CITY || '上海',
     temp: w.temp,
+    temp_min: (w.tempMin != null) ? w.tempMin : null,
+    temp_max: (w.tempMax != null) ? w.tempMax : null,
     rain: (w.rain || w.cond || '未知'),
     source: w.source || 'open-meteo',
     rain_probability: w.rainProb
@@ -4843,47 +4970,70 @@ function _isKnowledgeQ(text){
          /^(为什么|怎么|怎样|如何|什么|哪些|哪种|是不是)/.test(text);
 }
 
+// ==== ANSWER_FORMATTER_BEGIN ====
+// 这段是 AI 回答排版的唯一实现，scripts/test_answer_format.py 会原样抽出跑回归。
+// 规则（2026-12-01 重写）：
+//   1. 行内 **词** 永远是加粗，不是小标题；
+//   2. 只有带序号/「第X」的独占行才算小标题；
+//   3. 普通换行是软换行，合并成同一段，不再一行一个 div；
+//   4. 参考来源交给单独的来源区，正文里的来源清单直接丢掉。
 function _esc(s){
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// AI 回答富文本渲染：先转义防 XSS，再把 **关键词** 加粗、按小标题/空行/句号拆成条目。
-// 目的是避免「一大段文字没有分割、关键词不突出」，同时不引入 Markdown 依赖。
-function _fmtAssistant(s){
-  var raw = String(s == null ? '' : s);
-  if (!raw.trim()) return '';
-  var t = _esc(raw);
-  // 引用标注 [1][2] 弱化为上标
+function _inlineFmt(text){
+  var t = _esc(text);
   t = t.replace(/\[(\d{1,2})\]/g, '<sup class="ans-ref">$1</sup>');
-  var out = [];
-  var buf = '';
-  function flush(){
-    if (!buf.trim()){ buf = ''; return; }
-    buf.split(/\n+/).forEach(function(p){ if (p.trim()) out.push(p.trim()); });
-    buf = '';
-  }
-  // 以 **小标题** 为分块锚点，块内再按换行拆
-  var chunks = t.split(/(\*\*[^*\n]{1,40}\*\*)/);
-  for (var i = 0; i < chunks.length; i++){
-    var c = chunks[i];
-    if (/^\*\*[^*\n]+\*\*$/.test(c)){
-      flush();
-      out.push('<span class="ans-head">' + c.slice(2, -2) + '</span>');
-    } else { buf += c; }
-  }
-  flush();
-  // 兜底：没有任何小标题且是一整段长文时，按句末标点拆成多条
-  if (out.length === 1 && out[0].indexOf('ans-head') < 0 && out[0].length > 120){
-    var sents = out[0].match(/[^。！？]+[。！？]+/g);
-    if (sents && sents.length > 1) out = sents.map(function(x){ return x.trim(); });
-  }
-  return out.map(function(p){
-    var isHead = p.indexOf('ans-head') === 0;
-    return isHead
-      ? '<div class="ans-head">' + p.replace(/^<span class="ans-head">|<\/span>$/g, '') + '</div>'
-      : '<div class="ans-p">' + p + '</div>';
-  }).join('');
+  t = t.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  return t.replace(/\*\*/g, ''); // 流式未闭合的标记不要漏到页面上
 }
+
+function _fmtAssistant(s){
+  var raw = String(s == null ? '' : s).replace(/\r\n?/g, '\n').trim();
+  if (!raw) return '';
+  // 后端已清洗；此处兜底兼容历史消息与旧缓存
+  raw = raw.replace(/```[\s\S]*?```/g, '');
+  var refAt = raw.search(/(?:^|\n)\s*(?:参考来源|参考资料|参考出处|引用资料|References|Sources)\s*(?:[:：][^\n]*)?(?=\n|$)/);
+  if (refAt >= 0) raw = raw.slice(0, refAt);
+  var lines = raw.split('\n').map(function(x){ return x.trim(); }).filter(function(x){
+    return x && !/^\|.*\|$/.test(x) && !/^[。：:；;，,、.…\-—*#]+$/.test(x);
+  });
+  if (!lines.length) return '';
+
+  var out = [], para = [];
+  function flush(){
+    if (!para.length) return;
+    out.push('<div class="ans-p">' + _inlineFmt(para.join('')) + '</div>');
+    para = [];
+  }
+  lines.forEach(function(line){
+    var bare = line.replace(/^\*\*|\*\*$/g, '');
+    var marked = /^(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2}[.、]|第[一二三四五六七八九十]+[、.])/.test(bare);
+    if (marked && line !== bare){
+      flush();
+      out.push('<div class="ans-head">' + _inlineFmt(bare) + '</div>');
+      return;
+    }
+    var item = bare.match(/^(?:(\d{1,2})[.、)]\s*|([①②③④⑤⑥⑦⑧⑨⑩])\s*|[-•]\s+)(.+)$/);
+    if (item){
+      flush();
+      var num = item[1] ? (item[1] + '. ') : (item[2] ? (item[2] + ' ') : '• ');
+      out.push('<div class="ans-item"><span class="ans-num">' + num + '</span>'
+        + _inlineFmt(item[3]) + '</div>');
+      return;
+    }
+    if (para.length){
+      var prev = para[para.length - 1];
+      var joiner = /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(line) ? ' ' : '';
+      para[para.length - 1] = prev + joiner + line;
+    } else {
+      para.push(line);
+    }
+  });
+  flush();
+  return out.join('');
+}
+// ==== ANSWER_FORMATTER_END ====
 
 // 在对话流里渲染一套后端返回的真实方案（含评分按钮，outfit_id 直传）
 function renderChatOutfitReal(plan){
@@ -5207,6 +5357,31 @@ function _renderTrendImages(images, bubble){
   bubble.appendChild(wrap);
 }
 
+function _shortRefText(s, n){
+  var t = String(s == null ? '' : s).trim();
+  var parts = t.split(/\s*\/\s*/);
+  t = parts[parts.length - 1] || t;
+  return t.length > n ? t.slice(0, n) + '…' : t;
+}
+
+function _appendRefs(container, list){
+  if (!list || !list.length) return;
+  container.className = 'msg-refs';
+  container.textContent = '';
+  var title = document.createElement('b');
+  title.textContent = '参考来源';
+  container.appendChild(title);
+  list.forEach(function(p, i){
+    var row = document.createElement('div');
+    row.className = 'msg-refs-row';
+    var src = _shortRefText(p.source || '', 18);
+    row.textContent = (i + 1) + '. ' + _shortRefText(p.title || p.doc || '', 32)
+      + (src ? ' · ' + src : '');
+    row.title = [p.title, p.source].filter(Boolean).join(' | ');
+    container.appendChild(row);
+  });
+}
+
 function _renderAgentChatData(d, bubble){
   _renderQuotaBadge(d.remaining_count);
   bubble.innerHTML = _fmtAssistant(d.content || '');
@@ -5237,11 +5412,7 @@ function _renderAgentChatData(d, bubble){
   (d.outfits || []).forEach(function(o){ renderChatOutfitReal(o); });
   if (d.references && d.references.length){
     const refs = document.createElement('div');
-    refs.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#e2ddd4);font-size:12px;color:var(--ink-3)';
-    refs.innerHTML = '<b>参考来源</b>' + d.references.map(function(p, i){
-      return '<div style="margin-top:4px">' + (i + 1) + '. ' + _esc(p.title || '') +
-        (p.source ? '（' + _esc(p.source) + '）' : '') + '</div>';
-    }).join('');
+    _appendRefs(refs, d.references);
     bubble.appendChild(refs);
   }
   if (d.session_complete){
@@ -5295,7 +5466,7 @@ async function _streamKnowledgeAnswer(sid, text, bubble){
     controller.abort();
   };
   const refs = document.createElement('div');
-  refs.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#e2ddd4);font-size:12px;color:var(--ink-3)';
+  refs.className = 'msg-refs';
   bubble.appendChild(sourceTag); bubble.appendChild(content); bubble.appendChild(cursor);
   bubble.appendChild(status); bubble.appendChild(stop); bubble.appendChild(refs);
 
@@ -5307,12 +5478,7 @@ async function _streamKnowledgeAnswer(sid, text, bubble){
   }
 
   function paintReferences(){
-    const list = (meta && meta.passages) || [];
-    if (!list.length) return;
-    refs.innerHTML = '<b>参考来源</b>' + list.map(function(p, i){
-      return '<div style="margin-top:4px">' + (i + 1) + '. ' + _esc(p.title || '')
-        + (p.source ? '（' + _esc(p.source) + '）' : '') + '</div>';
-    }).join('');
+    _appendRefs(refs, (meta && meta.passages) || []);
   }
 
   function consumeEvent(evt){
@@ -5347,7 +5513,9 @@ async function _streamKnowledgeAnswer(sid, text, bubble){
     if (evt.type === 'done'){
       finished = true; receivedOutput = true;
       _renderQuotaBadge(evt.remaining_count);
-      status.textContent = '回复完成';
+      // 后端回传的是入库同一份清洗文本；用它覆写分片，避免未闭合 ** 或来源尾段残留
+      if (typeof evt.content === 'string' && evt.content) accumulated = evt.content;
+      status.style.display = 'none'; // 「回复完成」是过程提示，不该留在气泡里
       stop.style.display = 'none';
       paintReferences(); paint(); return;
     }
@@ -5535,6 +5703,10 @@ function _hookRefresh(){
           } catch (e) {}
         }
         // 换一批 = reject（换掉上批核心）；刷新推荐 = recommend（原条件重算）
+        // 刷新推荐也带 preview:true：会话预置场合不算用户确认，不带会被判缺场合返回空方案。
+        if (isRefresh) payload.preview = true;
+        // 按钮操作没有自由文本，显式给后端一句可展示文案，历史回放才知道用户点了什么
+        payload.display_text = isRefresh ? '刷新推荐' : '换一批';
         const m = await _api('/api/v1/chat/' + W_SESSION_ID + '/message',
           _json({ action: isRefresh ? 'recommend' : 'reject', payload: payload }));
         const outs = (m.data && m.data.outfits) || [];
@@ -5610,8 +5782,8 @@ finishSetup = async function(){
     }
     try { renderMe(data.data); } catch (e) {}
     toast('资料已保存，欢迎使用');
-    // 资料里的常用城市决定了天气，保存后要立刻用新城市重新取天气与推荐
-    try { await _loadWeather(data.data.city || window.W_CITY); } catch (e) {}
+    // 常用城市决定天气；后端改城市时已同步抓好并随响应回传，直接渲染零等待
+    try { await _loadWeather(data.data.city || window.W_CITY, data.data.weather); } catch (e) {}
     showView('home');
     try { await _loadGarments(); } catch (e) {}
     try { await _loadRecommend(); } catch (e) {}
@@ -5786,11 +5958,11 @@ async function _loadProfileUI(){
 }
 
 /* 资料保存后：同步首页天气（城市/温度），并让对话天气基准更新 */
-async function _syncAfterProfileSave(){
+async function _syncAfterProfileSave(preloaded){
   const city = window.W_CITY;
   if (!city) return;
   try {
-    await _loadWeather(city);
+    await _loadWeather(city, preloaded);
     // 城市变化后旧会话的天气快照已过期，重置会话以便重新按新城市生成
     W_SESSION_ID = null;
     _clearChatSession();
@@ -5901,7 +6073,7 @@ async function saveProfile(){
     renderMe(data.data);
     closeProfileModal();
     toast('资料已保存');
-    _syncAfterProfileSave();
+    _syncAfterProfileSave(data.data.weather);
   } catch (e) {
     toast('保存失败：' + (e.message || '未知错误'));
   } finally {
@@ -6005,13 +6177,13 @@ function _initCityPickers(){
 
 window.addEventListener('DOMContentLoaded', function(){
   _initCityPickers();
-  _boot().then(_hookRefresh).then(_loadProfileUI).catch(function(){});
+  _boot().then(_hookRefresh).then(_loadProfileUI).then(_watchWeather).catch(function(){});
 });
 
 </script>
 
 <script>
-/* ===== v5：首页时尚资讯板块（读 /api/v1/fashion/inspo，Vogue/ELLE 采集数据） ===== */
+/* ===== 每日一条 · 时尚审美资讯（GET /api/v1/fashion/inspo） ===== */
 (function(){
   function _tEsc(s){
     return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
@@ -6020,49 +6192,34 @@ window.addEventListener('DOMContentLoaded', function(){
   async function loadTrend(){
     var row = document.getElementById('js-trend-row');
     if (!row) return;
-    // 首屏接口可能尚未就绪，稍等登录态建立后再拉
     try {
-      var r = await _api('/api/v1/fashion/inspo?limit=12');
-      var items = (r && r.data && r.data.items) || [];
-      if (!items.length){
-        row.innerHTML = '<div class="js-trend-loading">资讯正在采集中，下次再来逛逛～</div>';
+      // 不传 user_id：这个板块只看热闹、做审美积累，不和衣橱挂钩
+      var r = await _api('/api/v1/fashion/inspo');
+      var d = (r && r.data) || {};
+      var it = d.item || (d.items && d.items[0]) || null;
+      if (!it){
+        row.innerHTML = '<div class="js-trend-loading">今日资讯正在采集中，下次再来逛逛～</div>';
         return;
       }
-      var SHOW = 3; // 首屏只展示 3 条，其余收进「更多」
-      row.innerHTML = items.map(function(it, idx){
-        var src = String(it.source || '').toUpperCase() || 'TREND';
-        var tags = (it.tags && it.tags.length) ? _tEsc(it.tags.slice(0,2).join(' · ')) : '';
-        return '<div class="js-trend-card' + (idx >= SHOW ? ' is-more' : '') + '"'
-          + (it.link ? ' data-link="' + _tEsc(it.link) + '"' : '')
-          + ' title="' + _tEsc(it.title) + '">'
-          + (it.image ? '<img src="' + _tEsc(it.image) + '" alt="" loading="lazy" '
-              + 'onerror="this.style.visibility=\'hidden\'" />' : '')
-          + '<div class="tt"><div class="t">' + _tEsc(it.title) + '</div>'
-          + '<div class="s"><b>' + _tEsc(src) + '</b>' + tags + '</div></div>'
-          + '</div>';
-      }).join('') + (items.length > SHOW
-        ? '<button class="js-trend-more" type="button">更多资讯 ↓（还有 ' + (items.length - SHOW) + ' 条）</button>'
-        : '');
-      row.querySelectorAll('.js-trend-card[data-link]').forEach(function(c){
-        c.addEventListener('click', function(){
-          window.open(c.getAttribute('data-link'), '_blank', 'noopener');
-        });
-      });
-      var btn = row.querySelector('.js-trend-more');
-      if (btn){
-        btn.addEventListener('click', function(){
-          var folded = row.querySelector('.js-trend-card.is-more');
-          if (folded){
-            row.querySelectorAll('.js-trend-card.is-more').forEach(function(c){
-              c.classList.add('expanded');
-            });
-            btn.textContent = '收起 ↑';
-          } else {
-            row.querySelectorAll('.js-trend-card.expanded').forEach(function(c){
-              c.classList.remove('expanded');
-            });
-            btn.textContent = '更多资讯 ↓（还有 ' + (items.length - SHOW) + ' 条）';
-          }
+      var detail = (it.detail || []).map(function(x){
+        return '<div class="d"><span class="k">' + _tEsc(x.label) + '</span>'
+          + '<span class="v">' + _tEsc(x.text) + '</span></div>';
+      }).join('');
+      row.innerHTML = '<div class="js-trend-card"'
+        + (it.link ? ' data-link="' + _tEsc(it.link) + '"' : '')
+        + ' title="点击看原文">'
+        + (it.image ? '<div class="js-trend-hero"><img src="' + _tEsc(it.image) + '" alt="" '
+            + 'onerror="this.style.visibility=\'hidden\'" /></div>' : '')
+        + '<div class="tt"><div class="t">' + _tEsc(it.title) + '</div>'
+        + '<div class="js-trend-sum">' + _tEsc(it.summary || '') + '</div></div>'
+        + (detail ? '<div class="js-trend-detail">' + detail + '</div>' : '')
+        + '<div class="s"><span><b>' + _tEsc(it.source || 'TREND') + '</b> · 每日审美积累</span>'
+        + '<span>' + _tEsc(it.day || '') + '</span></div>'
+        + '</div>';
+      var card = row.querySelector('.js-trend-card[data-link]');
+      if (card){
+        card.addEventListener('click', function(){
+          window.open(card.getAttribute('data-link'), '_blank', 'noopener');
         });
       }
     } catch (e) {

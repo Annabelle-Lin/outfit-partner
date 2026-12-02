@@ -184,6 +184,34 @@
       "shadow": true,
       "note": "影子模式：仅写入 visual_scores 明细，不并入 score。fabric 归一后用 fabric_family 判整套质感——同家族 +0.5、异家族 -0.6；混纺半匹配记 0 不臆造。只处理 S009 季节、F014 硬拦之外的软层。单项范围 -0.6~0.5。",
       "source": "K-MAT-14 材质语言一致性 + fabric_family 家族分组（clothing_meta.json）"
+    },
+    {
+      "rule_id": "V004",
+      "name": "风格一致性（只罚不奖）",
+      "dimension": "visual",
+      "condition": {
+        "style_axes": "S015 的 _STYLE_AXIS / _STYLE_CONFLICTS",
+        "penalty": -2.0
+      },
+      "weight": 0.0,
+      "shadow": true,
+      "note": "2026-11-30 审计：出现「衬衫+运动裤」「冲锋衣+拖鞋」等风格混搭。只看有明确 style 标注的单品，正式轴与运动/甜美等互斥轴同框罚 -2；style 缺失不臆造。与 S015 软打分正交，不重复。",
+      "source": "K-STY 风格一致性 + 2026-11-30 时尚感审计"
+    },
+    {
+      "rule_id": "V005",
+      "name": "鞋履调性（只罚不奖）",
+      "dimension": "visual",
+      "condition": {
+        "formal_shoe": ["皮鞋", "乐福鞋", "靴子"],
+        "casual_shoe": ["运动鞋", "帆布鞋", "板鞋"],
+        "very_casual": ["拖鞋", "凉鞋", "洞洞鞋"],
+        "penalty": "-1.5 ~ -2.0"
+      },
+      "weight": 0.0,
+      "shadow": true,
+      "note": "2026-11-30 审计：鞋与整体正式度错位（正装+运动鞋、休闲装+皮鞋、户外硬壳+拖鞋）。按核心单品平均正式度判调性，错位罚 -1.5~ -2.0；协调搭配记 0 不奖。",
+      "source": "K-STY 鞋履与场合调性 + 2026-11-30 时尚感审计"
     }
   ]
 }
