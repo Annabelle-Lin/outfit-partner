@@ -1789,10 +1789,9 @@ h1.page-title{font-size:37px}
 .user-chip .meta{color:#FFFFFF;text-shadow:0 1px 4px rgba(101,84,205,.35)}
 .avatar{width:44px;height:44px}
 
-/* ③ 去掉内层滚动：内容按实际高度撑开，页面级滚动保持不变 */
-/* AI 对话：消息区不再单独滚动，外框高度随内容自适应 */
-.chat-shell{height:auto;min-height:420px}
-.chat-scroll{flex:none;overflow:visible;padding-bottom:10px}
+/* ③ AI 对话恢复固定高度：输入框贴底、消息区独立滚动。
+   外包 v5j 曾把这里改成 height:auto + flex:none，导致输入框浮在卡片中间、
+   下方留出大片空白。保留今日推荐的去滚动规则不动。 */
 /* 今日推荐：时尚资讯列表不再单独滚动，直接铺开展示 */
 .js-trend-row{flex:none;overflow:visible}
 
@@ -1807,6 +1806,9 @@ h1.page-title{font-size:37px}
 }
 .sidebar .sidebar-foot .name{font-size:17px!important;font-weight:700!important}
 .sidebar .sidebar-foot .meta{font-size:14px!important;line-height:1.45!important;letter-spacing:-.3px!important;white-space:nowrap!important}
+
+/* ===== 登录页左上角吉祥物：修复失效图片引用，按图标尺寸显示 ===== */
+.mascot-hero{width:76px!important;height:76px!important;object-fit:contain!important;margin:0 0 14px!important}
 
 </style>
 </head>
@@ -1872,12 +1874,6 @@ h1.page-title{font-size:37px}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <span>搜索衣服、场景或风格...</span><kbd>Ctrl K</kbd>
       </div>
-      <div class="js-top-right">
-        <div class="js-bell">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-        </div>
-        <img class="js-top-avatar" src="brand/v4/avatar.png" alt="遂遂" />
-      </div>
     </div>
     <div class="main-inner">
 
@@ -1885,7 +1881,7 @@ h1.page-title{font-size:37px}
       <section class="view" id="view-auth">
         <div class="auth-wrap">
           <div class="auth-card">
-            <img class="mascot-hero" src="brand/mascot-hero.png" alt="遂遂" />
+            <img class="mascot-hero" src="brand/v4/mascot-app-icon.png" alt="遂遂" />
             <div class="auth-title">今遂 JINSUI</div>
             <div class="auth-sub">根据你的衣橱、天气与场景，生成真正能穿的穿搭建议。</div>
             <div class="auth-toggle">
@@ -2056,7 +2052,6 @@ h1.page-title{font-size:37px}
           <div class="js-look-head">
             <div class="js-look-title"><b>✿</b>今日穿搭</div>
             <div class="js-look-date">JINSUI · DAILY LOOK</div>
-            <div class="js-look-more">查看全部 →</div>
           </div>
           <div class="js-look-feature">
             <img class="js-look-photo" src="brand/v4/look-photo.png" alt="今日穿搭" />
@@ -2381,7 +2376,7 @@ h1.page-title{font-size:37px}
       </select>
     </div>
     <div class="field">
-      <label>衣物图片 <span class="opt">选填 · 仅用于预览</span></label>
+      <label>衣物图片 <span class="opt">选填 · 上传后自动识别属性</span></label>
       <div class="gupload" id="g-upload" onclick="pickGarmentImage()">
         <div class="gupload-empty" id="g-upload-empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.6l1.2-1.8h7.4L16.9 6h1.6A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-8Z"/><circle cx="12" cy="12.4" r="3.3"/></svg>
@@ -2396,6 +2391,7 @@ h1.page-title{font-size:37px}
         </div>
       </div>
       <input type="file" id="g-file" accept="image/*" style="display:none" onchange="onGarmentImagePick(event)" />
+      <div class="hint" id="g-img-note" style="margin-top:6px">上传后自动识别并预填可确认字段；识别结果可手动修改</div>
     </div>
     <div class="field">
       <label>主颜色 <span class="req">*</span></label>
@@ -3028,9 +3024,14 @@ rateOutfit = function(btn, kind, outfitId){
   };
 };
 function shuffleOutfits(){
+  // 没有方案时不轮换（否则 3 % 0 = NaN），如实提示，避免"点了没反应"的假象
+  if (!outfits || !outfits.length){
+    if (typeof toast === 'function') toast('当前还没有可替换的方案，请稍候生成');
+    return;
+  }
   outfitIndex = (outfitIndex + 3) % outfits.length;
   renderOutfits();
-  toast('已为你换一批方案');
+  if (typeof toast === 'function') toast('已为你换一批方案');
 }
 
 /* ---------- 电子衣橱 ---------- */
@@ -3251,11 +3252,12 @@ async function clearWardrobe(){
 }
 function openGarmentModal(){
   $('#gmodal-title').textContent = '新增衣物';
+  resetGarmentRecognition();
   $('#g-name').value=''; _fillGarmentCatSelects('',''); $('#g-season').value='春秋';
   $('#g-fit').value='常规'; $('#g-fabric').value='';
   _setGarmentOccasions(['日常']);          // 场合多选默认「日常」
   $('#g-notes').value='';
-  gColor='白'; gStatus='ok'; renderColorPicker('g-color', gColor, v=>gColor=v);
+  gColor='白'; gStatus='ok'; renderColorPicker('g-color', gColor, setGarmentColor);
   $('#g-status').querySelectorAll('.seg-option').forEach(o=>o.classList.toggle('on', o.dataset.v==='ok'));
   // 重置图片状态
   G_EDIT_ID = ''; G_IMAGE_URL = ''; G_UPLOADING = false;
@@ -3267,6 +3269,7 @@ function openGarmentModal(){
 function editGarment(id){
   const g = garments.find(x=>x.id===id); if(!g) return;
   $('#gmodal-title').textContent = '编辑衣物';
+  resetGarmentRecognition(true);   // 编辑态不覆盖已有属性
 
   /* 下拉框容错：值不在选项中时回退默认，避免静默变成空值 */
   function _setSel(sel, val, fallback){
@@ -3285,7 +3288,7 @@ function editGarment(id){
   $('#g-fabric').value = g.fabric || '';
   $('#g-notes').value = g.notes || '';
   gColor=g.color; gStatus=g.status;
-  renderColorPicker('g-color', gColor, v=>gColor=v);
+  renderColorPicker('g-color', gColor, setGarmentColor);
   $('#g-status').querySelectorAll('.seg-option').forEach(o=>o.classList.toggle('on', o.dataset.v===g.status));
   // 回填已有图片，并记住 item_id 以便走更新接口
   G_EDIT_ID = g.id; G_UPLOADING = false;
@@ -3296,10 +3299,17 @@ function editGarment(id){
   $('#garment-modal').classList.add('open');
 }
 function closeGarmentModal(){ $('#garment-modal').classList.remove('open'); }
-/* ---------- 衣物图片上传（拍照 / 相册） ---------- */
+/* ---------- 衣物图片上传（拍照 / 相册）+ 识图预填 ----------
+   与购前评估共用 POST /upload/analyze：同一套识别/降级/归一口径。
+   差异只在回填目标：评估填 eval-*，这里填 g-*。 */
 let G_IMAGE_URL = '';
 let G_EDIT_ID = '';          // 编辑态的 item_id，空表示新增
 let G_UPLOADING = false;
+let G_ANALYZED = null;
+let G_AUTO_VALUES = {};      // 记录本轮自动填入的值，用户改过就不再覆盖
+let _gAnalysisSeq = 0;
+let _gAnalyzeController = null;
+let _gPreviewUrl = '';
 
 function pickGarmentImage(){
   const f = document.getElementById('g-file');
@@ -3311,7 +3321,12 @@ function _showGarmentPreview(url){
   const prev = document.getElementById('g-upload-preview');
   const img = document.getElementById('g-upload-img');
   if (!prev || !empty || !img) return;
+  if (_gPreviewUrl && _gPreviewUrl !== url){
+    try { URL.revokeObjectURL(_gPreviewUrl); } catch (e) {}
+    _gPreviewUrl = '';
+  }
   if (url){
+    if (String(url).indexOf('blob:') === 0) _gPreviewUrl = url;
     img.src = url;
     prev.style.display = 'block';
     empty.style.display = 'none';
@@ -3322,49 +3337,183 @@ function _showGarmentPreview(url){
   }
 }
 
+function _resetGImageNote(){
+  const note = document.getElementById('g-img-note');
+  if (!note) return;
+  note.textContent = '上传后自动识别并预填可确认字段；识别结果可手动修改';
+  note.style.color = 'var(--ink-3)';
+}
+
+function resetGarmentRecognition(edit){
+  _gAnalysisSeq += 1;
+  if (_gAnalyzeController){ try { _gAnalyzeController.abort(); } catch (e) {} }
+  _gAnalyzeController = null;
+  G_ANALYZED = null;
+  G_UPLOADING = false;
+  // 新增态的默认值算「可覆盖」；编辑态一律不覆盖用户已填内容
+  G_AUTO_VALUES = edit ? {} : {
+    'g-name':'', 'g-cat':'', 'g-sub':'', 'g-season':'春秋', 'g-fit':'常规', 'g-color':'白'
+  };
+  const f = document.getElementById('g-file'); if (f) f.value = '';
+  _showGarmentPreview('');
+  _resetGImageNote();
+}
+
+function setGarmentColor(v){
+  gColor = v;
+  delete G_AUTO_VALUES['g-color'];   // 用户点过色板，后续识别不再覆盖
+}
+
+/* GARMENT_ANALYSIS_BEGIN */
+function fillGarmentFromAnalysis(d){
+  const attrs = (d && d.attrs) || {};
+  const filled = [];
+  let subNeedsConfirm = false;
+
+  // 只覆盖空字段或本轮识别填过的字段；用户手改过的一律保留
+  function _put(id, val, label){
+    if (!val) return false;
+    const el = document.getElementById(id);
+    if (!el) return false;
+    if (el.value && el.value !== G_AUTO_VALUES[id]) return false;
+    el.value = val; G_AUTO_VALUES[id] = val;
+    if (label) filled.push(label);
+    return true;
+  }
+
+  // 后端规范枚举（上装/连衣裙）→ 前端展示口径（上衣/连衣装）
+  let cat = normCat(attrs.category || '');
+  if (attrs.sub_category && SUB_TO_CAT[attrs.sub_category]) cat = SUB_TO_CAT[attrs.sub_category];
+  const catEl = document.getElementById('g-cat');
+  const subEl = document.getElementById('g-sub');
+  const catFree = !!catEl && (!catEl.value || catEl.value === G_AUTO_VALUES['g-cat']);
+  if (catFree && cat && BIG_CATS.indexOf(cat) >= 0){
+    _fillGarmentCatSelects(cat, '');
+    G_AUTO_VALUES['g-cat'] = cat;
+    G_AUTO_VALUES['g-sub'] = subEl ? subEl.value : '';
+    filled.push('品类');
+  }
+
+  // 二级品类只认下拉精确值；识别值不在枚举里就留空让用户确认，
+  // 不静默套用第一项（否则半身裙会被存成长裤）
+  const sub = attrs.sub_category || '';
+  const subs = catEl ? (CATEGORY_TREE[catEl.value] || []) : [];
+  if (sub && subs.indexOf(sub) >= 0 && subEl && (!subEl.value || subEl.value === G_AUTO_VALUES['g-sub'])){
+    subEl.value = sub;
+    G_AUTO_VALUES['g-sub'] = sub;
+    filled.push('具体品类');
+  } else if (catFree && subEl && subEl.value && (!sub || subs.indexOf(sub) < 0)){
+    const opt = document.createElement('option');
+    opt.value = ''; opt.textContent = '请确认二级品类';
+    subEl.insertBefore(opt, subEl.firstChild);
+    subEl.value = '';
+    G_AUTO_VALUES['g-sub'] = '';
+    subNeedsConfirm = true;
+  }
+
+  const seasonMap = { '春':'春秋', '秋':'春秋', '春秋':'春秋', '夏':'夏', '夏季':'夏',
+                      '冬':'冬', '冬季':'冬', '四季':'四季' };
+  _put('g-season', seasonMap[attrs.season] || '', '季节');
+  const fabric = attrs.fabric || '';
+  _put('g-fabric', ['未知', 'unknown', '无'].indexOf(fabric) >= 0 ? '' : fabric, '面料');
+
+  // 只有品类识别出来时才用「颜色+品类」起名；只有颜色时改用文件名，
+  // 避免降级场景把「白」当衣服名字
+  const generated = (attrs.sub_category
+      ? String((attrs.color || '') + attrs.sub_category).trim() : '')
+    || String(d._filename || '').replace(/\.[^.]+$/, '');
+  _put('g-name', generated, '名称');
+
+  if (attrs.color && Object.prototype.hasOwnProperty.call(COLOR_MAP, attrs.color)){
+    const colorFree = !gColor || gColor === '白' || gColor === G_AUTO_VALUES['g-color'];
+    if (colorFree){
+      gColor = attrs.color;
+      renderColorPicker('g-color', gColor, setGarmentColor);
+      G_AUTO_VALUES['g-color'] = gColor;
+      filled.push('颜色');
+    }
+  }
+
+  const sourceNames = { llm:'模型识别', heuristic:'降级推断', none:'未识别' };
+  const missingNames = { category:'品类', sub_category:'具体品类', color:'颜色',
+                         season:'季节', fabric:'材质', style:'风格' };
+  const notes = [];
+  notes.push(sourceNames[d.source] || '识别完成');
+  notes.push(filled.length ? ('已预填' + filled.join('、') + '，可手动修改') : '没有可自动填入的字段，请手动填写');
+  if (d.degraded) notes.push('当前为降级结果' + (d.degraded_reason ? '（' + d.degraded_reason + '）' : '') + '，请核对');
+  const missing = (d.missing || []).map(function(k){ return missingNames[k] || k; });
+  if (missing.length) notes.push('待补充：' + missing.join('、'));
+  if (subNeedsConfirm) notes.push('具体品类未匹配到下拉项，请手动确认');
+  if (attrs.style) notes.push('风格可能为' + attrs.style + '（供参考）');
+  const note = document.getElementById('g-img-note');
+  if (note){
+    note.textContent = notes.join('；');
+    note.style.color = d.degraded ? 'var(--clay-deep)' : 'var(--ink-3)';
+  }
+  G_ANALYZED = d;
+  return filled;
+}
+/* GARMENT_ANALYSIS_END */
+
 async function onGarmentImagePick(e){
   const file = (e.target.files || [])[0];
   if (!file) return;
   if (!/^image\//.test(file.type)){ toast('请选择图片文件'); return; }
+  if (file.size > 8 * 1024 * 1024){ toast('图片不能超过 8MB，请压缩后再上传'); return; }
 
-  // 先本地预览，上传成功后换成后端地址
-  const localUrl = URL.createObjectURL(file);
-  _showGarmentPreview(localUrl);
-
+  _showGarmentPreview(URL.createObjectURL(file));   // 先本地预览，成功后换成后端地址
   if (!W_USER_ID){
     toast('后端未连接，图片不会保存到衣橱');
     return;
   }
+
+  if (_gAnalyzeController){ try { _gAnalyzeController.abort(); } catch (err) {} }
+  const controller = new AbortController();
+  _gAnalyzeController = controller;
+  const seq = ++_gAnalysisSeq;
   G_UPLOADING = true;
+  G_ANALYZED = null;
+  const note = document.getElementById('g-img-note');
+  if (note){ note.textContent = '图片已选择，正在上传并识别…'; note.style.color = 'var(--ink-3)'; }
+
   try {
     const fd = new FormData();
     fd.append('file', file, file.name || 'photo.jpg');
-    const res = await fetch(API_BASE + '/api/v1/upload/image', { method: 'POST', body: fd, headers: _authHeaders() });
+    const res = await fetch(API_BASE + '/api/v1/upload/analyze', {
+      method: 'POST', body: fd, headers: _authHeaders(), signal: controller.signal
+    });
     const d = await res.json().catch(function(){ return null; });
     if (!res.ok || !d || d.code !== 0){
-      toast((d && d.msg) || (d && d.detail) || '图片上传失败');
-      G_IMAGE_URL = '';
-      _showGarmentPreview('');
-      return;
+      throw new Error((d && (d.msg || d.message || d.detail)) || ('HTTP ' + res.status));
     }
-    G_IMAGE_URL = d.data.image_url;
-    _showGarmentPreview(G_IMAGE_URL);
-    toast('图片已上传');
+    if (seq !== _gAnalysisSeq) return;   // 期间又选了新图，旧结果直接丢弃
+    const data = d.data || {};
+    G_IMAGE_URL = data.image_url || '';
+    _showGarmentPreview(G_IMAGE_URL || _gPreviewUrl);
+    data._filename = file.name || 'photo.jpg';
+    fillGarmentFromAnalysis(data);
+    toast('图片已上传' + (data.source === 'llm' ? '并完成识别' : '，识别结果请核对'));
   } catch (err) {
+    if (seq !== _gAnalysisSeq || (err && err.name === 'AbortError')) return;
     toast('图片上传失败，请重试');
     G_IMAGE_URL = '';
     _showGarmentPreview('');
   } finally {
-    G_UPLOADING = false;
+    if (seq === _gAnalysisSeq){ G_UPLOADING = false; _gAnalyzeController = null; }
   }
 }
 
 function clearGarmentImage(ev){
   if (ev) ev.stopPropagation();
+  _gAnalysisSeq += 1;
+  if (_gAnalyzeController){ try { _gAnalyzeController.abort(); } catch (e) {} }
+  _gAnalyzeController = null;
+  G_UPLOADING = false; G_ANALYZED = null; G_AUTO_VALUES = {};
   G_IMAGE_URL = '';
   const f = document.getElementById('g-file');
   if (f) f.value = '';
   _showGarmentPreview('');
+  _resetGImageNote();
 }
 
 /* 表单两级品类选择：大品类 → 二级品类，数据同源于 CATEGORY_TREE */
@@ -5681,6 +5830,16 @@ function _hookRefresh(){
     const isRefresh = (t === '刷新推荐');
     el.addEventListener('click', async function(ev){
       ev.preventDefault(); ev.stopPropagation();
+      // 推荐要跑几十秒，先给出即时反馈并防重复点击，避免"点了像死的"
+      if (el.dataset.busy === '1') return;
+      const originalText = el.innerHTML;
+      el.dataset.busy = '1';
+      el.disabled = true;
+      el.style.opacity = '.6';
+      el.style.cursor = 'wait';
+      try {
+        el.innerHTML = '<span style="font-size:12px">处理中…</span>';
+      } catch (e) {}
       try {
         if (!W_SESSION_ID){
           if (typeof toast === 'function') toast('请先开始一个对话会话');
@@ -5716,11 +5875,18 @@ function _hookRefresh(){
           W_OUTFIT_IDS = outs.map(function(o){ return o.outfit_id; });
         }
         if (typeof renderOutfits === 'function') renderOutfits();
-        if (typeof toast === 'function') toast(isRefresh
-          ? ('已按最新天气重新生成 ' + outs.length + ' 套方案')
-          : ('已换一批方案 ' + outs.length + ' 套'));
+        if (typeof toast === 'function') toast(outs.length
+          ? (isRefresh ? ('已按最新天气重新生成 ' + outs.length + ' 套方案')
+                       : ('已换一批方案 ' + outs.length + ' 套'))
+          : '暂时没有可展示的方案，请稍后再试');
       } catch (e) {
         if (typeof toast === 'function') toast('操作失败：' + e.message);
+      } finally {
+        el.dataset.busy = '0';
+        el.disabled = false;
+        el.style.opacity = '';
+        el.style.cursor = '';
+        try { el.innerHTML = originalText; } catch (e) {}
       }
     }, true);
   });
@@ -6177,7 +6343,10 @@ function _initCityPickers(){
 
 window.addEventListener('DOMContentLoaded', function(){
   _initCityPickers();
-  _boot().then(_hookRefresh).then(_loadProfileUI).then(_watchWeather).catch(function(){});
+  // 按钮监听必须立即绑定：_boot 的推荐请求要几十秒，
+  // 若放进 .then 链，用户在这段时间点「换一批」只会走内联 shuffleOutfits（无后端），表现为"点不动"。
+  _hookRefresh();
+  _boot().then(_loadProfileUI).then(_watchWeather).catch(function(){});
 });
 
 </script>

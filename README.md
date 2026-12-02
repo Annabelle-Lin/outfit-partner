@@ -32,6 +32,8 @@ wardrobe-agent/
 
 ## 本地运行
 
+> 从 GitHub clone 后完整部署（含虚拟环境、演示数据、验收清单、排错）见 [部署说明书](docs/项目文档/部署说明书.md)。
+
 ```bash
 # 1. 装依赖
 pip install -r requirements.txt

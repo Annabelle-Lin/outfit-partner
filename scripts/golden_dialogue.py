@@ -30,6 +30,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{DB_PATH}"
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+import app.agent.llm as _llm  # noqa: E402
 from app.db import SessionLocal, init_db, User, ClothingItem, FashionInspo  # noqa: E402
 from app.agent.engine import rule_repo, RecommendEngine  # noqa: E402
 from app.security import issue_token  # noqa: E402
@@ -214,8 +215,21 @@ _g5 = say(sid, "这些都不喜欢", WEATHER)
 expect("G5 换一批", _g5, "recommend", 3, 3)
 ck("G5 文案标明换掉旧核心", "已换掉" in str(_g5.get("content") or ""))
 
-# 趋势资讯：模型不可用也必须给内容，不能再显示「无法获取」
-_trend = say(new_session(), "我想了解一下最近的潮流趋势")
+# 趋势资讯：模型不可用也必须给内容，不能再显示「无法获取」。
+# 只在这一次请求里让 LLM 调用失败；全局强制离线会走另一条门禁分支，
+# 和线上「欠费/超时」的真实降级路径不同，会让其它用例假失败。
+_orig_post_json = _llm._post_json
+
+
+def _offline_post(*args, **kwargs):
+    raise RuntimeError("golden_dialogue: 趋势用例强制离线")
+
+
+_llm._post_json = _offline_post
+try:
+    _trend = say(new_session(), "我想了解一下最近的潮流趋势")
+finally:
+    _llm._post_json = _orig_post_json
 _trend_text = str(_trend.get("content") or "")
 expect("G12 潮流趋势问答", _trend, "trend", 0, 0)
 ck("G12 不再说无法获取", "无法获取" not in _trend_text and "模型未启用" not in _trend_text,
