@@ -34,8 +34,21 @@ async def lifespan(app: FastAPI):
     # 常驻城市天气：启动即预热一轮，之后每 30 分钟刷新。
     # 后台任务不阻塞服务就绪；关闭时取消，避免进程退出时还在跑外部请求。
     prefetch_task = asyncio.create_task(weather.prefetch_loop())
+    # P0.5 首页推荐缓存预热：等天气缓存就绪后，后台线程为演示账号预跑一次首页推荐。
+    # 引擎冷启动约 28s，放线程里异步跑，不阻塞服务就绪；失败静默，不影响主链路。
+    warm_task = asyncio.create_task(_warm_recommend_cache())
     yield
     prefetch_task.cancel()
+    warm_task.cancel()
+
+
+async def _warm_recommend_cache() -> None:
+    """后台预热共享推荐缓存；先给天气 2s 预热窗口，再在线程池里跑引擎。"""
+    await asyncio.sleep(2)
+    try:
+        await asyncio.to_thread(chat.warm_home_cache)
+    except Exception:
+        pass
 
 
 app = FastAPI(
