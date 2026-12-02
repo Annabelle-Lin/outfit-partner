@@ -1740,6 +1740,18 @@ body.gate .main::after{opacity:1}
 .js-look-hi{font-size:13px!important}
 .js-look-desc p{font-size:14px!important}
 
+/* ===== 侧栏底部个人资料卡片：只放大尺寸，保留原配色 ===== */
+.sidebar .sidebar-foot .user-chip{
+  border-radius:18px!important;padding:14px!important;gap:10px!important;
+  min-height:92px!important;box-shadow:0 10px 24px rgba(63,45,150,.14)!important;
+}
+.sidebar .sidebar-foot .avatar{
+  width:56px!important;height:56px!important;border-radius:14px!important;
+  background:#fff!important;box-shadow:0 4px 12px rgba(63,45,150,.18)!important;
+}
+.sidebar .sidebar-foot .name{font-size:17px!important;font-weight:700!important}
+.sidebar .sidebar-foot .meta{font-size:14px!important;line-height:1.45!important;letter-spacing:-.3px!important;white-space:nowrap!important}
+
 </style>
 </head>
 <body>
@@ -4659,7 +4671,7 @@ async function _ensureUser(){
   return { ok: false };
 }
 
-async function _loadWeather(city){
+async function _loadWeather(city, preloaded){
   const requested = city || window.W_CITY || '';
   const c = requested || '上海';
   // 城市变了：上一个城市的天气快照与推荐会话都失效，必须重新生成
@@ -4672,8 +4684,12 @@ async function _loadWeather(city){
   // 一次失败就永久显示「无法获取」是错误体验——自动重试 2 次（600ms / 1200ms 退避），
   // 击中 success 就立即返回；仍失败才如实展示不可用。
   let w = null;
+  // 改城市时后端已同步抓好天气并随资料响应回传：直接渲染，零额外请求、零等待。
+  if (preloaded && preloaded.temp != null && (preloaded.source || '').indexOf('open-meteo') === 0){
+    w = preloaded;
+  }
   const tries = [0, 600, 1200];
-  for (let i = 0; i < tries.length; i++){
+  for (let i = 0; i < tries.length && !(w && w.temp != null); i++){
     if (i > 0) await new Promise(function(res){ setTimeout(res, tries[i]); });
     try {
       // city 与 user_id 都带上：前端没读到资料城市时，后端按 user_id 自己取。
@@ -4714,20 +4730,34 @@ async function _loadWeather(city){
 }
 
 /* 天气自愈：外网抖动时启动那一次可能三次重试全失败。
-   只要用户还停在首页，就每 5 分钟静默重取一次；切回标签页也立即重取。
-   成功会直接覆盖「暂时无法获取实时天气」，不需要用户手动刷新整页。 */
+   失败后用 3/6/12 秒短间隔快速补取（覆盖「改城市那一刻恰好外部超时」），
+   成功后恢复 5 分钟巡检；切回标签页也立即重取。
+   这样新城市在十几秒内就会自动填上，不用等足 5 分钟或手动刷新整页。 */
 let _wxAutoTimer = null;
 function _watchWeather(){
   if (_wxAutoTimer) return;
+  const BACKOFF = [3, 6, 12];  // 失败后的短重试间隔（秒）
+  let failStreak = 0;
   const tryRefresh = async function(){
     if (document.hidden) return;
     const view = document.querySelector('.view.active');
     if (!view || view.id !== 'view-home') return;
     if (!window.W_CITY && !W_USER_ID) return;
-    try { await _loadWeather(window.W_CITY); } catch (e) {}
+    let w = null;
+    try { w = await _loadWeather(window.W_CITY); } catch (e) {}
+    const ok = w && w.temp != null && (w.source || '').indexOf('open-meteo') === 0;
+    if (ok) failStreak = 0;
+    else failStreak++;
+    // 失败：短间隔退避重试；成功：恢复 5 分钟常规巡检
+    const delay = failStreak > 0
+      ? BACKOFF[Math.min(failStreak - 1, BACKOFF.length - 1)] * 1000
+      : 5 * 60 * 1000;
+    _wxAutoTimer = setTimeout(tryRefresh, delay);
   };
-  _wxAutoTimer = setInterval(tryRefresh, 5 * 60 * 1000);
-  document.addEventListener('visibilitychange', function(){ tryRefresh(); });
+  _wxAutoTimer = setTimeout(tryRefresh, 10 * 1000);
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden){ clearTimeout(_wxAutoTimer); tryRefresh(); }
+  });
 }
 
 async function _loadGarments(){
@@ -5696,8 +5726,8 @@ finishSetup = async function(){
     }
     try { renderMe(data.data); } catch (e) {}
     toast('资料已保存，欢迎使用');
-    // 资料里的常用城市决定了天气，保存后要立刻用新城市重新取天气与推荐
-    try { await _loadWeather(data.data.city || window.W_CITY); } catch (e) {}
+    // 常用城市决定天气；后端改城市时已同步抓好并随响应回传，直接渲染零等待
+    try { await _loadWeather(data.data.city || window.W_CITY, data.data.weather); } catch (e) {}
     showView('home');
     try { await _loadGarments(); } catch (e) {}
     try { await _loadRecommend(); } catch (e) {}
@@ -5872,11 +5902,11 @@ async function _loadProfileUI(){
 }
 
 /* 资料保存后：同步首页天气（城市/温度），并让对话天气基准更新 */
-async function _syncAfterProfileSave(){
+async function _syncAfterProfileSave(preloaded){
   const city = window.W_CITY;
   if (!city) return;
   try {
-    await _loadWeather(city);
+    await _loadWeather(city, preloaded);
     // 城市变化后旧会话的天气快照已过期，重置会话以便重新按新城市生成
     W_SESSION_ID = null;
     _clearChatSession();
@@ -5987,7 +6017,7 @@ async function saveProfile(){
     renderMe(data.data);
     closeProfileModal();
     toast('资料已保存');
-    _syncAfterProfileSave();
+    _syncAfterProfileSave(data.data.weather);
   } catch (e) {
     toast('保存失败：' + (e.message || '未知错误'));
   } finally {

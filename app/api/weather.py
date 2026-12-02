@@ -61,6 +61,37 @@ _CITY_COORDS = {
     "哈尔滨": (45.8038, 126.5349),
     "沈阳": (41.8057, 123.4315),
     "郑州": (34.7466, 113.6254),
+    # 珠三角 / 长三角常见城市：Open-Meteo geocoding 对中文名会解析错城市
+    # （实测「珠海」落到山东日照、「东莞」落到湛江），必须走内置准确坐标。
+    "珠海": (22.2710, 113.5767),
+    "东莞": (23.0207, 113.7518),
+    "佛山": (23.0218, 113.1214),
+    "中山": (22.5626, 113.4220),
+    "惠州": (23.1116, 114.4244),
+    "汕头": (23.3541, 116.6816),
+    "湛江": (21.2707, 110.3586),
+    "无锡": (31.5689, 120.2886),
+    "常州": (31.8108, 119.9736),
+    "宁波": (29.8683, 121.5440),
+    "温州": (27.9948, 120.6994),
+    "合肥": (31.8206, 117.2272),
+    "南昌": (28.6829, 115.8581),
+    "济南": (36.6512, 117.1201),
+    "太原": (37.8706, 112.5489),
+    "石家庄": (38.0428, 114.5149),
+    "长春": (43.8171, 125.3235),
+    "大连": (38.9140, 121.6147),
+    "贵阳": (26.6470, 106.6302),
+    "南宁": (22.8170, 108.3665),
+    "海口": (20.0440, 110.1999),
+    "兰州": (36.0611, 103.8343),
+    "乌鲁木齐": (43.8256, 87.6168),
+    "西宁": (36.6171, 101.7782),
+    "银川": (38.4872, 106.2309),
+    "呼和浩特": (40.8426, 111.7492),
+    "拉萨": (29.6520, 91.1721),
+    "中国香港": (22.3193, 114.1694),
+    "中国澳门": (22.1987, 113.5439),
 }
 
 # 地名归一化：用户在资料里写「上海市 / 北京市 / 纽约市」时，
@@ -353,6 +384,22 @@ def prefetch_city(city: str, force: bool = False) -> bool:
     return True
 
 
+def prefetch_city_sync(city: str, timeout: float = 1.5) -> dict | None:
+    """同步预热单个城市并返回天气数据，供「改城市」资料保存时一并回传前端。
+
+    用短超时（默认 1.5s）避免拖慢资料保存；成功即写缓存，失败返回 None，
+    由调用方回退到后台异步重试。前端拿到返回数据可直接渲染，零额外请求。
+    """
+    city = (city or "").strip()
+    if not city:
+        return None
+    data = _fetch_weather(city, timeout=timeout)
+    if data is None:
+        return None
+    _store_weather(city, data)
+    return data
+
+
 def prefetch_cities(cities: list[str], force: bool = False) -> dict[str, bool]:
     """批量预热常驻城市；批量请求失败自动降级为逐城单查。"""
     targets: list[str] = []
@@ -394,8 +441,18 @@ def prefetch_all_users(force: bool = False) -> dict[str, bool]:
 
 
 def prefetch_city_async(city: str, force: bool = True) -> None:
-    """用户改城市时后台预热，不阻塞资料保存请求。"""
-    threading.Thread(target=prefetch_city, args=(city, force), daemon=True).start()
+    """用户改城市时后台预热，不阻塞资料保存请求。
+
+    外网抖动时单次抓取可能失败；后台线程连续重试 3 次（0/2/5s），
+    保证新城市在用户保存资料后的十几秒内一定有缓存可命中。
+    """
+    def _run():
+        for attempt, delay in enumerate((0, 2, 5)):
+            if delay:
+                time.sleep(delay)
+            if prefetch_city(city, force=True):
+                return
+    threading.Thread(target=_run, daemon=True).start()
 
 
 async def prefetch_loop() -> None:

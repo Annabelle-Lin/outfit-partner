@@ -135,11 +135,20 @@ reg = client.post("/api/v1/user/register",
                   json={"nickname": "天气测试", "password": "pw123456"})
 uid = reg.json()["data"]["user"]["user_id"]
 hdr = {"Authorization": "Bearer " + reg.json()["data"]["token"]}
-with patch.object(weather, "prefetch_city_async") as pa:
+with patch.object(weather, "prefetch_city_sync", return_value=None), \
+     patch.object(weather, "prefetch_city_async") as pa:
     client.put("/api/v1/user/profile", headers=hdr, json={"user_id": uid, "city": "厦门"})
-    ck("改城市触发后台预热", pa.call_count == 1 and pa.call_args[0][0] == "厦门", pa.call_args)
+    ck("同步失败回退后台预热", pa.call_count == 1 and pa.call_args[0][0] == "厦门", pa.call_args)
     client.put("/api/v1/user/profile", headers=hdr, json={"user_id": uid, "city": "厦门"})
     ck("城市没变不重复预热", pa.call_count == 1, pa.call_count)
+
+# 同步预热成功：天气随资料响应回传，前端零额外请求；且不触发后台预热
+sync_wx = {"city": "南京", "temp": 23.3, "source": "open-meteo", "rain": "无降雨"}
+with patch.object(weather, "prefetch_city_sync", return_value=sync_wx), \
+     patch.object(weather, "prefetch_city_async") as pa2:
+    r = client.put("/api/v1/user/profile", headers=hdr, json={"user_id": uid, "city": "南京"})
+    ck("同步成功天气随响应回传", r.json()["data"].get("weather", {}).get("temp") == 23.3)
+    ck("同步成功不触发后台预热", pa2.call_count == 0, pa2.call_count)
 
 print("=" * 68)
 print("5. 接口行为：预热命中 / 缓存兜底 / 未成功如实返回")
@@ -222,6 +231,47 @@ with patch.object(weather, "_fetch_forecast_remote", return_value=None):
 
 ck("预报写入磁盘缓存",
    "forecast:北京:3" in json.loads(weather._CACHE_FILE.read_text(encoding="utf-8")))
+
+# 常见城市走内置坐标：零网络延迟，且不能被 geocoding 解析到错误城市
+import time as _t  # noqa: E402
+for _city in ("珠海", "东莞", "深圳", "苏州", "厦门"):
+    _t0 = _t.time()
+    _coords = weather._geocode_city(_city)
+    ck(f"{_city} 内置坐标零延迟", bool(_coords) and (_t.time() - _t0) < 0.05, _coords)
+_zh = weather._geocode_city("珠海")
+_dg = weather._geocode_city("东莞")
+ck("珠海坐标准确（非山东）", bool(_zh and 21 < _zh[0] < 24 and 112 < _zh[1] < 115), _zh)
+ck("东莞坐标准确（非湛江）", bool(_dg and 22 < _dg[0] < 24 and 113 < _dg[1] < 115), _dg)
+
+# 改城市同步预热：成功时返回天气数据并写缓存，供资料保存响应直接回传前端
+with patch.object(weather, "_fetch_weather",
+                  return_value={"city": "苏州", "temp": 24.5,
+                                "source": "open-meteo", "rain": "无降雨"}) as sf:
+    got = weather.prefetch_city_sync("苏州", timeout=1.5)
+    ck("改城市同步预热返回天气", bool(got and got.get("temp") == 24.5), got)
+    ck("同步预热用短超时", sf.call_args[1].get("timeout") == 1.5, sf.call_args)
+    ck("同步预热写入缓存", "苏州" in weather._cache)
+
+with patch.object(weather, "_fetch_weather", return_value=None):
+    ck("同步预热失败返回 None", weather.prefetch_city_sync("无锡") is None)
+
+# 改城市后台预热：外部连续抖动两次、第三次成功，后台线程必须重试到成功
+import threading as _threading  # noqa: E402
+_real_fetch = weather._fetch_weather
+_calls = {"n": 0}
+def _flaky(city, timeout=None):
+    _calls["n"] += 1
+    return None if _calls["n"] < 3 else {"city": city, "temp": 26.6,
+                                        "source": "open-meteo", "rain": "无降雨"}
+weather._fetch_weather = _flaky
+weather._cache.pop("珠海", None)
+weather.prefetch_city_async("珠海", force=True)
+_deadline = time.time() + 20
+while time.time() < _deadline and "珠海" not in weather._cache:
+    time.sleep(0.1)
+ck("改城市后台预热重试到成功", "珠海" in weather._cache and _calls["n"] == 3,
+   (_calls["n"], "珠海" in weather._cache))
+weather._fetch_weather = _real_fetch
 
 print("=" * 68)
 print(f"结果：{len(PASS)} 通过 / {len(FAIL)} 失败")

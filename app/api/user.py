@@ -190,9 +190,17 @@ def update_profile(req: schemas.UserProfileUpdate, db: Session = Depends(get_db)
     # 新城市后台立即预热：首页天气与对话不用等外部 API 首次超时。
     # 只在新城市与旧城市不同时才触发，避免每次保存资料都打外部接口。
     new_city = (user.city or "").strip()
+    payload = _user_to_response(user)
+    payload = payload.model_dump() if hasattr(payload, "model_dump") else dict(payload)
     if new_city and new_city != old_city:
-        weather.prefetch_city_async(new_city, force=True)
-    return ok(data=_user_to_response(user))
+        # 同步抓一次（1.5s 封顶）：成功就随资料响应一起回传，前端零额外请求即可显示天气。
+        fresh = weather.prefetch_city_sync(new_city, timeout=1.5)
+        if fresh is not None:
+            payload["weather"] = fresh
+        else:
+            # 同步失败：后台连重试，前端自愈 timer 也会补取。
+            weather.prefetch_city_async(new_city, force=True)
+    return ok(data=payload)
 
 
 @router.put("/body", response_model=schemas.APIResponse)
