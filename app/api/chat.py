@@ -2334,6 +2334,10 @@ def _detect_recolor(text: str) -> dict | None:
     t = (text or "").strip()
     if not t:
         return None
+    # 反事实询问不是换色指令：「如果换成黑色会怎样」要的是对比分析，
+    # 不能被「换成黑色」抢走。与 _classify_intent_rules 的 compare 判定同源。
+    if any(w in t for w in ("会怎样", "怎么样", "对比", "比较一下", "如果换", "会不会")):
+        return None
     # 「不要黑色」是排除色约束，走既有 exclude_color 链路，别被换色抢走
     if any(v in t for v in ("不要", "排除", "别用", "别要")) and any(
             c in t for c in _COLOR_FAMILIES):
