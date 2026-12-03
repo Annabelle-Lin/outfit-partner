@@ -294,6 +294,35 @@ ck("C9c 北京无告警", r_bj.get("climate_alert") is None, r_bj.get("climate_a
 
 print()
 print("=" * 72)
+print("C10 状态隔离：同一会话哈尔滨 -> 上海，告警必须被彻底清掉")
+print("=" * 72)
+HB_W = {"city": "哈尔滨", "temp": -20, "temp_min": -25, "temp_max": -15,
+        "rain": "无降雨", "rain_probability": 0, "humidity": 60, "wind_kmh": 25,
+        "apparent_temp": -28, "latitude": 45.8, "source": "open-meteo"}
+sid_flip = new_session(HB_W)
+say(sid_flip, "今天穿什么？", HB_W)
+r_flip_hb = say(sid_flip, "日常", HB_W)
+ck("C10a 哈尔滨这轮触发告警", isinstance(r_flip_hb.get("climate_alert"), dict),
+   r_flip_hb.get("climate_alert"))
+ck("C10b 哈尔滨文案带硬提醒", "【保暖不足提醒】" in str(r_flip_hb.get("content")),
+   r_flip_hb.get("content"))
+s_flip_hb = state(sid_flip)
+ck("C10c 告警已落库", isinstance(s_flip_hb.get("climate_alert"), dict), s_flip_hb)
+
+r_flip_sh = say(sid_flip, "今天穿什么？", SH_W)
+ck("C10d 上海这轮确实走了推荐", r_flip_sh.get("action") == "recommend",
+   r_flip_sh.get("action"))
+ck("C10e 切回上海后 API 无告警", r_flip_sh.get("climate_alert") is None,
+   r_flip_sh.get("climate_alert"))
+ck("C10f 切回上海后文案无硬提醒", "保暖不足提醒" not in str(r_flip_sh.get("content")),
+   r_flip_sh.get("content"))
+s_flip_sh = state(sid_flip)
+ck("C10g 会话中的告警字段被彻底删除", "climate_alert" not in s_flip_sh, s_flip_sh)
+ck("C10h 气候快照已切到上海", (s_flip_sh.get("climate") or {}).get("city") == "上海",
+   s_flip_sh.get("climate"))
+
+print()
+print("=" * 72)
 print(f"结果：{len(PASS)} PASS / {len(FAIL)} FAIL")
 if FAIL:
     for name in FAIL:

@@ -9,13 +9,14 @@
     need_truth = max(1, 26 - t_eff)         # 衣橱保暖极值告警用
 
 **以下系数都是经验值，待真实数据校准**；全部提到顶部常量，可用环境变量覆盖，
-便于灰度期间按真实反馈调整，而不用改业务代码。默认开关为 0（完全不改变旧行为）。
+便于灰度期间按真实反馈调整，而不用改业务代码。默认开关为 1；显式设 0 才回退
+旧的「只看气温」口径。
 """
 from __future__ import annotations
 
 import os
 
-CLIMATE_MODIFIER = os.getenv("WARDROBE_CLIMATE_MODIFIER", "0") == "1"
+CLIMATE_MODIFIER = os.getenv("WARDROBE_CLIMATE_MODIFIER", "1") == "1"
 
 # ---- 经验系数（待真实数据校准）-------------------------------------------
 # 湿度：相对湿度高于 55% 后，每 1% 折算的魔法穿透温度。封顶 3℃。

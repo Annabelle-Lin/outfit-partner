@@ -38,17 +38,11 @@ from app.db import (ChatMessage, ChatSession, ClothingItem, FashionInspo,
 
 router = APIRouter()
 
-# ---------- 首页今日穿搭：短 TTL 进程内结果缓存（P0 性能优化） ----------
-# 首页每次进入/刷新/切城市都会新建 session 并完整跑一次推荐引擎（实测 ~27s：
-# 95 件衣橱枚举 134 万组合、21 万套全量打分）。天气本身有 30 分钟 TTL，
-# 衣橱和画像在分钟级基本不变，缓存 8 分钟足以挡住同一首页的重复计算。
-# 只缓存最干净的首屏请求：scene=home、无临时偏好、无已展示/否定记录、
-# constraints 里除 scene 外没有其它业务键。任何带会话状态的推荐都不缓存。
-_HOME_RECOMMEND_TTL = 8 * 60
-_HOME_RECOMMEND_MAX = 128
+# ---------- 推荐缓存键（P0.5 起缓存落 SQLite 共享，见 recommend_cache.py） ----------
+# 这里只构造两种语义隔离的 key：首页只缓存最干净的首屏请求（scene=home、
+# 无临时偏好、无已展示/否定记录、constraints 除 scene/climate 外无业务键）；
+# 对话 key 覆盖全部会话状态，但文案按本轮输入重生成。
 _RECOMMEND_REPLY_TIMEOUT = 8.0
-_HOME_RECOMMEND_CACHE: dict[tuple, tuple[float, list, str]] = {}
-_HOME_CACHE_LOCK = threading.Lock()
 
 
 def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSession,
@@ -1896,10 +1890,17 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         _engine_ms = round((time.perf_counter() - _engine_t0) * 1000, 1)
         outfits = result.get("outfits", [])
         content = None
-        # 极端寒冷告警：引擎只在 <0℃ 且衣橱确实挡不住时给出。
-        # 写进会话约束，命中缓存的本轮也能读到，并作为前端结构化信号返回。
-        if isinstance(result, dict) and result.get("climate_alert"):
-            _set_constraint(session, "climate_alert", result["climate_alert"])
+
+    # 极端寒冷告警必须按「本轮结果」同步：有则覆盖，无则清掉旧状态。
+    # 否则用户从哈尔滨回杭州后，约束里残留的 alert 会让每轮文案前置
+    # 【保暖不足提醒】，API 的 climate_alert 也一直非空。
+    # 缓存命中时 result 为空字典，同样是「本轮无告警」，一律清理；
+    # 带告警的结果下面不写缓存，所以不会出现「命中缓存却漏掉警告」。
+    _alert_now = result.get("climate_alert") if isinstance(result, dict) else None
+    if _alert_now:
+        _set_constraint(session, "climate_alert", _alert_now)
+    elif "climate_alert" in (session.constraints or {}):
+        _pop_constraint(session, "climate_alert")
 
     # 更新会话：扣减剩余次数、记录已展示
     session.remaining_count = max(0, session.remaining_count - deduct)
@@ -2006,7 +2007,9 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
     # 只有持有占位的计算者写缓存；无论成功失败都释放占位，别让并发方白等整个 lease。
     if _owner is not None:
         try:
-            if _cache_key and content and outfits:
+            # 带极端寒冷告警的结果不进缓存：缓存只存 (outfits, content)，
+            # 命中端拿不到 alert；不写缓存才能保证每轮都重算并同步告警状态。
+            if _cache_key and content and outfits and not _alert_now:
                 _home_cache_put(_cache_key, outfits, content)
         finally:
             recommend_cache.release(_cache_key, _owner)
