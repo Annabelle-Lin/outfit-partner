@@ -20,14 +20,14 @@ wardrobe-agent/
 │   ├── score_rules.json   # 打分排序规则 S001-S012
 │   ├── body_rules.json    # 体型适配规则（5 种体型）
 │   └── clothing_meta.json # 衣物标签枚举（前后端共用）
-├── data/                  # 知识库文档（S3 产出的领域资料，切片后供知识问答检索）
-├── docs/                  # 文档
-│   ├── design-submission/ # 课程设计交付文档（28 份）
-│   ├── frontend-contract/ # 前端契约基线（校验脚本读取）
-│   ├── 项目文档/          # API_CONTRACT.md、启动操作.md
-│   └── 外包交付/          # 前端美化说明书、外包验收清单
+├── data/                  # 知识库文档（启动自动建 BM25 索引）
+├── docs/
+│   └── 项目文档/
+│       └── 部署说明书.md  # clone 后从零部署到可用网页端
+├── seed_demo.py           # 可选：灌入 10 件演示衣物
 ├── requirements.txt
-└── .env.example
+├── .env.example
+└── _开发过程归档_不发布/  # 本地过程归档，已 gitignore，不随发布
 ```
 
 ## 本地运行
@@ -48,7 +48,7 @@ curl http://127.0.0.1:8300/api/v1/clothing/meta
 # http://127.0.0.1:8300/docs
 ```
 
-> `--workers 4` 是标准启动方式：单进程在 20 人同时冷启动推荐时会出现 GIL 饥饿（`/health` 最长 9.9s）。缓存、登录密钥、上传文件均已跨进程共享，无需额外组件。开发期单进程调试可用 `uvicorn app.main:app --reload --port 8300`，但不要用它做演示或压测。详见 [高并发改造方案](docs/项目文档/高并发改造方案.md)。
+> `--workers 4` 是标准启动方式：单进程在 20 人同时冷启动推荐时会出现 GIL 饥饿（`/health` 最长 9.9s）。缓存、登录密钥、上传文件均已跨进程共享，无需额外组件。开发期单进程调试可用 `uvicorn app.main:app --reload --port 8300`，但不要用它做演示或压测。
 
 ## 一条完整的本地体验命令链
 
