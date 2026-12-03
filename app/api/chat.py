@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import null as sql_null
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app import config, schemas, security, utils, recommend_cache
 from app.agent.engine import RecommendContext, outfit_core_signature
@@ -427,18 +428,34 @@ def _travel_clarify_response(session: ChatSession, text: str = "") -> dict:
 # ---------- 2.2b 氛围澄清 ----------
 def _set_constraint(session: ChatSession, key: str, value) -> None:
     """写会话约束。JSON 字段无 MutableDict，原地改 dict 不会触发 SQLAlchemy
-    变更跟踪、commit 会静默丢字段（vibe_pending 曾因此写不进 DB，导致澄清
-    回收失效、死循环）。统一「读副本 → 改 → 整体赋值」规避。
+    变更跟踪、commit 会静默丢字段（vibe_pending / travel_pending 都因此丢失，
+    导致澄清回收失效、旅游死循环）。
+
+    两道保险：① 读副本 → 改 → 整体赋值；② flag_modified 显式标脏，避免
+    别处先原地改过同一个 dict（原始值快照被污染）时仍判断不出变化。
     """
     d = dict(session.constraints or {})
     d[key] = value
     session.constraints = d
+    flag_modified(session, "constraints")
 
 
 def _pop_constraint(session: ChatSession, key: str) -> None:
     d = dict(session.constraints or {})
     d.pop(key, None)
     session.constraints = d
+    flag_modified(session, "constraints")
+
+
+def _append_shown_outfits(session: ChatSession, outfit_ids: list[str]) -> None:
+    """记录已展示方案。同 constraints：JSON 列表原地 extend 会污染原始值快照，
+    再整体赋回去重列表时 SQLAlchemy 可能判定相等、更新静默丢失（实测 shown
+    一直停在 ['o1']）。统一「复制 → 追加 → 去重 → 整体赋值 → 显式标脏」。
+    """
+    shown = list(session.shown_outfit_ids or [])
+    shown.extend(outfit_ids)
+    session.shown_outfit_ids = list(dict.fromkeys(shown))
+    flag_modified(session, "shown_outfit_ids")
 
 
 # 用户给了「温柔/柔和」这类跨维度氛围词，无法确定他是要颜色浅、材质柔还是换款式，
@@ -1794,9 +1811,7 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
 
     # 更新会话：扣减剩余次数、记录已展示
     session.remaining_count = max(0, session.remaining_count - deduct)
-    shown = session.shown_outfit_ids or []
-    shown.extend([o["outfit_id"] for o in outfits])
-    session.shown_outfit_ids = list(dict.fromkeys(shown))
+    _append_shown_outfits(session, [o["outfit_id"] for o in outfits])
 
     # 持久化方案快照：衣物后续修改/删除不影响历史回溯
     for o in outfits:
@@ -2985,10 +3000,15 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         _missing = _pending.get("missing", []) if isinstance(_pending, dict) else []
         if _pending:
             _pop_constraint(session, "clarify_pending")
-        # 澄清选项里的「旅游」不能当普通场合用当前城市天气硬搭：
-        # 转旅游流程，按目的地未来天气推荐（下一步追问城市）。
+        # 澄清选项里的「旅游」是【场合答案】，先把场合落位，绝不能只转旅游、
+        # 把答案丢掉：否则下一轮补上城市转回 recommend 时 _clarify_needs 又判缺场合，
+        # 用户再点「旅游」又转 travel 问城市——问城市/问场合无限闭环（2026-12-03 实测）。
         if _pending and any(w in text_now for w in ("旅游", "旅行", "出游")):
-            action = "travel"
+            session.occasion = "旅游"
+            _set_constraint(session, "occasion_confirmed", True)
+            # 已经问到过目的地就直接出方案；只有还没城市时才转旅游追问。
+            _travel_done = bool((session.constraints or {}).get("travel"))
+            action = "recommend" if _travel_done else "travel"
         else:
             # 场合落位：只要用户还没确认过场合，本句里的场合词/自定义场景都写回 session，
             # 并打上 occasion_confirmed，之后不再重复反问。
@@ -3166,14 +3186,22 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         session.weather_rain_prob = summary["rain_probability"]
         session.weather_source = ("travel-season-estimate" if summary.get("estimated")
                                   else "travel-forecast")
-        session.occasion = session.occasion or "旅游"
+        # 旅游/出差本身已经是场合：拿到目的地就落位并标记「用户确认过」，
+        # 否则转回 recommend 后 _clarify_needs 会再问「今天是什么场合」，
+        # 用户再点「旅游」又转 travel 问城市——闭环死循环（2026-12-03 实测）。
+        _occ_now = _match_occasion(text_now)
+        session.occasion = _occ_now or session.occasion or "旅游"
         travel_info = summary
-        # 清掉等待标记，记录旅游上下文供回复文案标注
-        constraints["travel_pending"] = False
-        constraints["travel_days"] = days
-        constraints["travel_departure_offset"] = offset
-        constraints["travel"] = summary
-        session.constraints = constraints
+        # 清掉等待标记，记录旅游上下文供回复文案标注。
+        # 必须逐个走 _set_constraint：session.constraints 是普通 dict，原地改会污染
+        # SQLAlchemy 的原始值快照，后面整体赋回同一个对象不会生成 UPDATE，
+        # travel_pending 会永远留在库里，后续任意提问都被强制拉回旅游流程。
+        _set_constraint(session, "travel_pending", False)
+        _set_constraint(session, "travel_days", days)
+        _set_constraint(session, "travel_departure_offset", offset)
+        _set_constraint(session, "travel", summary)
+        _set_constraint(session, "occasion_confirmed", True)
+        _pop_constraint(session, "clarify_pending")
         # LLM 文案只拿剩余时间；超时由 _run_recommend 内的模板回复兜底
         travel_llm_timeout = max(2.0, min(
             config.LLM_TIMEOUT, _TRAVEL_TOTAL_BUDGET - (time.perf_counter() - _t0)))
