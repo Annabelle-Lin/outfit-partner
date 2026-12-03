@@ -38,8 +38,8 @@ wardrobe-agent/
 # 1. 装依赖
 pip install -r requirements.txt
 
-# 2. 启动（开发模式，自动重载）
-uvicorn app.main:app --reload --port 8300
+# 2. 启动（生产/演示固定 4 worker，勿用 --reload）
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8300 --workers 4
 
 # 3. 验证
 curl http://127.0.0.1:8300/health
@@ -47,6 +47,8 @@ curl http://127.0.0.1:8300/api/v1/clothing/meta
 # 交互式 API 文档
 # http://127.0.0.1:8300/docs
 ```
+
+> `--workers 4` 是标准启动方式：单进程在 20 人同时冷启动推荐时会出现 GIL 饥饿（`/health` 最长 9.9s）。缓存、登录密钥、上传文件均已跨进程共享，无需额外组件。开发期单进程调试可用 `uvicorn app.main:app --reload --port 8300`，但不要用它做演示或压测。详见 [高并发改造方案](docs/项目文档/高并发改造方案.md)。
 
 ## 一条完整的本地体验命令链
 
