@@ -6,10 +6,11 @@
   2. 摘要按体感分级（偏冷/偏凉/舒适/偏热），禁止无条件「穿着舒适」；
   3. 分级阈值：13→偏冷、19→偏凉、25→舒适、31→偏热；
   4. refine 文案低温区同样按体感播报；
-  5. 本门禁只管文案，不管推荐结果——结果不变由等价性门禁另行锁定。
+  5. 本门禁只管文案，不管推荐结果——结果不变由等价性门禁另行锁定；
+  6. ENGINE_LAYERING 写死 0，叠穿开启后的文案由 test_layering.py 覆盖。
 
 用法（项目根目录）：
-    PYTHONPATH=. C:/Python311/python.exe "_开发过程归档_不发布/脚本与测试/test_honest_weather_copy.py"
+    PYTHONPATH=. C:/Python311/python.exe scripts/test_honest_weather_copy.py
 """
 import os
 import sys
@@ -20,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["ZHIPU_API_KEY"] = ""
+os.environ["ENGINE_LAYERING"] = "0"  # 文案老契约锁死叠穿关闭
 os.environ.setdefault(
     "DATABASE_URL", "sqlite:///" + os.path.join(tempfile.mkdtemp(), "honest.db"))
 

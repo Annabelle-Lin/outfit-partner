@@ -132,6 +132,20 @@ ENGINE_CORE_ACC_K = max(1, int(os.getenv("ENGINE_CORE_ACC_K", "3")))
 ENGINE_CORE_LOCAL_K = max(1, int(os.getenv("ENGINE_CORE_LOCAL_K", "2")))
 ENGINE_CORE_CANDIDATES = max(3, int(os.getenv("ENGINE_CORE_CANDIDATES", "80")))
 
+# ------------------------- 分层叠穿（2026-12-03 Vivian 拍板）
+# 低温区允许「1 内层 + 1 中层 + 1 外层」，用衣橱现有衣物补足体感缺口。
+# 关键设计：不新开笛卡尔积维度——只把 1 件叠穿层挂到每 core 的最佳变体上，
+# 组合增量每 core 仅 +K 个，避免 3s 性能底线被击穿。
+# 灰度：默认 0（关闭，与叠穿上线前逐字节一致）；Vivian 看过实测报告后改为 1。
+ENGINE_LAYERING = os.getenv("ENGINE_LAYERING", "0") == "1"
+ENGINE_LAYER_K = max(1, int(os.getenv("ENGINE_LAYER_K", "1")))
+_LAYER_TEMP_CEIL = 11.0        # 仅在低温收敛区展开（高温由 F002/F011/F021 处理）
+_LAYER_FEEL_TARGET = 24.0      # _feel_label「舒适」下限；体感低于它才考虑叠穿
+_LAYER_GAP_MIN = 2.0           # 体感缺口 <2℃ 不值得叠
+# 层秩：inner 可同层叠加（打底衫+衬衫），middle 只能由更外层 core 往下挂。
+# 同层 inner 用 item_id 序做规范，避免同一套从两个 core 各生成一次（镜像重复）。
+_LAYER_RANK = {"inner": 1, "middle": 2, "outer": 3}
+
 # ------------------------------------------------------- 视觉美感（只罚不奖）
 # 2026-11-24 Vivian 拍板：V001/V002/V003 的分数只写进
 # outfit['visual_scores'] 明细，排序时**只取负分做扣减、正分一律不奖**：
@@ -330,6 +344,7 @@ class _ItemFacts:
     warm_accessory: bool
     is_outer: bool
     is_inner: bool
+    layer: str | None          # inner / middle / outer（叠穿与 F023 用）
     delicate: bool
     outdoor_shell: bool
     strong_casual: bool
@@ -372,6 +387,7 @@ def _build_item_facts(item: dict) -> _ItemFacts:
         warm_accessory=_is_warm_accessory(item),
         is_outer=is_outer,
         is_inner=is_inner,
+        layer=layer,
         delicate=_is_delicate(item),
         outdoor_shell=_is_outdoor_shell(item),
         strong_casual=sub in _STRONG_CASUAL_SUBS,
@@ -526,7 +542,7 @@ class RecommendEngine:
         # 方向一：核心分桶只展开 top-K 配饰，把 1.34M 组合压到约 11 万。
         # ENGINE_CORE_BUCKET=0 一键回退全量枚举（旧路径，用于 A/B 与排障）。
         combo_iter = (self._iter_bounded_combos(items, ctx) if ENGINE_CORE_BUCKET
-                      else self._iter_combos(items))
+                      else self._iter_combos(items, ctx))
         for facts in combo_iter:
             why = self._reject_reason_from_facts(facts, ctx)
             if why is None:
@@ -560,7 +576,7 @@ class RecommendEngine:
             # 此时回退全量枚举重算一次（低频慢路径），保证「看过的搭配」仍能补位；
             # 拒绝统计也同步回到全量口径，空结果诊断不受影响。
             full_kept, full_rescued, full_rejected = [], [], Counter()
-            for facts in self._iter_combos(items):
+            for facts in self._iter_combos(items, ctx):
                 why = self._reject_reason_from_facts(facts, ctx)
                 if why is None:
                     full_kept.append(self._combo_from_facts(facts))
@@ -620,11 +636,13 @@ class RecommendEngine:
             "_facts": facts,
         }
 
-    def _iter_combos(self, items: list[dict]):
+    def _iter_combos(self, items: list[dict], ctx: RecommendContext | None = None):
         """惰性枚举搭配组合：上装+下装+鞋 / 连衣裙+鞋，可选外套/配饰。
 
         产物是 _ItemFacts 元组（轻量、可哈希判据已预算好），只在通过硬过滤后
         才由 _combo_from_facts 构造完整字典。枚举顺序与旧 _enumerate 完全一致。
+        ctx 可缺省：购前评估/_enumerate 不传（不触发叠穿）；recommend 全量路径
+        （bucket=0）传入以与分桶路径保持叠穿语义一致。
         """
         by_cat: dict[str, list[_ItemFacts]] = {}
         for it in items:
@@ -639,6 +657,30 @@ class RecommendEngine:
         outerwears = by_cat.get("外套", [])
         accessories = by_cat.get("配饰", [])
         suits = by_cat.get("套装", [])
+        inner_middles = [f for f in tops if f.layer in ("inner", "middle")]
+
+        # 叠穿门控所需的温度/需求（仅在传入 ctx 时有意义）
+        temp = ctx.weather_temp if ctx is not None else None
+        need = self._warmth_need(temp) if temp is not None else None
+
+        def layering(core: tuple[_ItemFacts, ...]):
+            """把叠穿层挂到该 core 的最佳变体；门控不满足时直接返回。"""
+            if not (ENGINE_LAYERING and temp is not None and need is not None
+                    and temp < _LAYER_TEMP_CEIL):
+                return
+            best = core
+            if outerwears:
+                best = (max(outerwears, key=lambda o: o.degrees),) + best
+            warm_acc = next((a for a in accessories if a.warm_accessory), None)
+            if warm_acc:
+                best = best + (warm_acc,)
+            base_deg = sum(f.degrees for f in best if f.counts_warmth)
+            if _LAYER_FEEL_TARGET - (temp + base_deg) < _LAYER_GAP_MIN:
+                return
+            if not any(f.layer in ("inner", "middle") for f in core):
+                return
+            for l in self._pick_layer(core, inner_middles, ENGINE_LAYER_K):
+                yield (l,) + best
 
         # 方案 A：上装 + 下装 + 鞋
         for t, b, s in product(tops, bottoms, shoes):
@@ -651,6 +693,7 @@ class RecommendEngine:
             for o in outerwears:
                 for a in accessories:
                     yield (o,) + core + (a,)
+            yield from layering(core)
 
         # 方案 B：连衣裙 + 鞋（外套与配饰可同时叠加，与方案 A 对齐）
         for d, s in product(dresses, shoes):
@@ -663,6 +706,7 @@ class RecommendEngine:
             for o in outerwears:
                 for a in accessories:
                     yield (o,) + core + (a,)
+            yield from layering(core)
 
         # 方案 C：套装 + 鞋（套装自带上下装，不再叠外套；配饰可选）
         for su, s in product(suits, shoes):
@@ -707,6 +751,56 @@ class RecommendEngine:
         # 微调：正式单品 + 强休闲同框会被 F016 拒，给负分降低入选概率
         return score
 
+    def _pick_layer(self, core: tuple[_ItemFacts, ...],
+                    pool: list[_ItemFacts], k: int) -> list[_ItemFacts]:
+        """挑最多 k 件叠穿层：sub 不冲突、按补温降序、不撞 F023 层预算。
+
+        只读 _ItemFacts 缓存属性，O(|pool|)；不建 dict、不跑打分。
+        三条约束：
+          1. inner 可同层叠加（打底衫+衬衫），但同层时用 item_id 序做规范，
+             避免同一套从两个 core 各生成一次（镜像重复浪费候选名额）；
+          2. middle 不能再挂 middle（F023 封杀两件毛衣），只有 core 是更外层
+             （如被标成上装的大衣）时才往下挂 middle；
+          3. 层预算 middle≤1 / inner≤2，与 F023 同口径。
+        """
+        if not pool:
+            return []
+        core_top = next((f for f in core if f.cat == "上装" and f.layer), None)
+        if core_top is None:
+            return []
+        core_rank = _LAYER_RANK.get(core_top.layer, 0)
+        core_layers = [f.layer for f in core if f.layer]
+        inner_left = 2 - core_layers.count("inner")
+        middle_left = 1 - core_layers.count("middle")
+        core_subs = {f.min_cat for f in core if f.min_cat}
+        keyed = []
+        for f in pool:
+            if not f.counts_warmth or f.layer not in _LAYER_RANK:
+                continue
+            if f.min_cat in core_subs:
+                continue
+            if f.layer == "inner":
+                if inner_left <= 0:
+                    continue
+                if (f.layer == core_top.layer
+                        and str(f.item_id) <= str(core_top.item_id)):
+                    continue
+            elif f.layer == "middle":
+                if middle_left <= 0 or core_rank <= _LAYER_RANK["middle"]:
+                    continue
+            else:
+                continue
+            keyed.append((-f.degrees, str(f.item_id), f))
+        keyed.sort()
+        picked = []
+        for _, _, f in keyed[:k]:
+            picked.append(f)
+            if f.layer == "inner":
+                inner_left -= 1
+            else:
+                middle_left -= 1
+        return picked
+
     def _iter_bounded_combos(self, items: list[dict], ctx: RecommendContext):
         """方向一：按核心分桶，每桶只用粗排挑 top-K 件外套/配饰展开。
 
@@ -730,6 +824,8 @@ class RecommendEngine:
         outerwears = by_cat.get("外套", [])
         accessories = by_cat.get("配饰", [])
         suits = by_cat.get("套装", [])
+        # 叠穿候选池：只从「上装」里取 inner/middle 层，外套由 outer 槽位独占
+        inner_middles = [f for f in tops if f.layer in ("inner", "middle")]
 
         # 与 _score S009 同口径的季节目标，只算一次
         temp = ctx.weather_temp
@@ -767,6 +863,24 @@ class RecommendEngine:
             for o in outer:
                 for a in acc:
                     yield (o,) + core + (a,)
+
+            # ---- 分层叠穿：三重门控，只挂到最佳变体，不重开笛卡尔积 ----
+            if not (ENGINE_LAYERING and temp is not None and need is not None
+                    and temp < _LAYER_TEMP_CEIL):
+                return
+            best = core
+            if outer:
+                best = (max(outer, key=lambda o: o.degrees),) + best
+            warm_acc = next((a for a in acc if a.warm_accessory), None)
+            if warm_acc:
+                best = best + (warm_acc,)
+            base_deg = sum(f.degrees for f in best if f.counts_warmth)
+            if _LAYER_FEEL_TARGET - (temp + base_deg) < _LAYER_GAP_MIN:
+                return                      # 体感缺口 <2℃，不值得叠
+            if not any(f.layer in ("inner", "middle") for f in core):
+                return                      # core 不是内搭/中层，无可叠
+            for l in self._pick_layer(core, inner_middles, ENGINE_LAYER_K):
+                yield (l,) + best           # 每 core 仅 +K 个变体
 
         for t, b, s in product(tops, bottoms, shoes):
             yield from emit((t, b, s))
@@ -878,6 +992,18 @@ class RecommendEngine:
         if len(min_cats) != len(set(min_cats)):
             return "F022"
 
+        # F023 同层唯一（叠穿防呆）：outer/middle 最多 1 件、inner 最多 2 件。
+        # F022 只挡同 sub，挡不住「羽绒服+大衣」「厚毛衣+针织衫」这类跨 sub 同层叠加。
+        if ENGINE_LAYERING:
+            # 「防晒服」等不在 _OUTER_KEYWORDS 里，但 category=外套 仍属外层；
+            # 不补这条口子，augment 仍能拼出「羽绒服+防晒服」两件外套。
+            layers = [_layer_of(it) or (
+                "outer" if normalize_category(it.get("category")) == "外套" else None
+            ) for it in items]
+            if (layers.count("outer") > 1 or layers.count("middle") > 1
+                    or layers.count("inner") > 2):
+                return "F023"
+
         # F008 用户排除色
         exclude_colors = set(constraints.get("exclude_colors", []))
         if exclude_colors and set(outfit["colors"]) & exclude_colors:
@@ -936,10 +1062,12 @@ class RecommendEngine:
         degrees = sum(_item_degrees(it) for it in wear)
         need = self._warmth_need(temp)
 
-        # F009 保暖总额上限：2026-11-30 收紧到 +2.5℃。
-        # 旧 +4℃ 容差下 17.5℃（需求 8.5）穿大衣 4 件折算 10℃ 仍能入选，
-        # 实测「短袖+长大衣」「20℃冲锋衣+拖鞋」都漏了过来。
-        if degrees > need + 2.5:
+        # F009 保暖总额上限：常温 +2.5℃；低温叠穿区放宽到 +4.0℃。
+        # 放宽仅限 t<11℃ 且 ENGINE_LAYERING=1：低温 need 已收敛（3℃ 需 16.6），
+        # +2.5 的 cap 19.1 正好卡住叠穿补温（打底+毛衣+羽绒+围巾 deg=20 被拒）。
+        # F023 同层唯一先行兜底，不会变成「两件厚外套」无脑穿多。
+        cap_extra = 4.0 if (ENGINE_LAYERING and temp < _LAYER_TEMP_CEIL) else 2.5
+        if degrees > need + cap_extra:
             return "F009"
 
         # F021 温和天气禁厚重外套：代表温度 >15℃ 时，大衣/棉服/羽绒服/冲锋衣
@@ -1053,6 +1181,14 @@ class RecommendEngine:
         if len(min_cats) != len(set(min_cats)):
             return "F022"
 
+        # F023 同层唯一（镜像原文）：outer/middle ≤1、inner ≤2
+        if ENGINE_LAYERING:
+            # 镜像原文：category=外套 一律算 outer，堵住「羽绒服+防晒服」。
+            layers = [f.layer or ("outer" if f.cat == "外套" else None) for f in facts]
+            if (layers.count("outer") > 1 or layers.count("middle") > 1
+                    or layers.count("inner") > 2):
+                return "F023"
+
         # F008 用户排除色
         exclude_colors = set(constraints.get("exclude_colors", []))
         if exclude_colors and set(colors) & exclude_colors:
@@ -1097,8 +1233,9 @@ class RecommendEngine:
         degrees = sum(f.degrees for f in wear)
         need = self._warmth_need(temp)
 
-        # F009 保暖总额上限
-        if degrees > need + 2.5:
+        # F009 保暖总额上限（镜像原文：低温叠穿区 +4.0，常温 +2.5）
+        cap_extra = 4.0 if (ENGINE_LAYERING and temp < _LAYER_TEMP_CEIL) else 2.5
+        if degrees > need + cap_extra:
             return "F009"
         # F021 温和天气禁厚重外套
         if temp > 15.0 and subs & _F021_HEAVY_SUBS:
@@ -1290,6 +1427,13 @@ class RecommendEngine:
         if ctx.weather_temp is not None:
             temp = float(ctx.weather_temp)
             need = self._warmth_need(temp)
+            # 第五卡点（2026-12-03）：低温收敛后的 need 只是「不至于无衣可穿」的
+            # 工程下限（3℃=16.6），拿它当 S008 舒适中心会把真正补温的叠穿组合
+            # （deg 18~20）判成「过度保暖」扣分，导致 F009 放开后仍进不了 Top3。
+            # 与诚实文案同源：叠穿开启时低温区的舒适中心改为真实体感下限折算度数。
+            # 只在 ENGINE_LAYERING=1 且 t<11℃ 生效；灰度关闭时逐字节不变。
+            if ENGINE_LAYERING and temp < _LAYER_TEMP_CEIL:
+                need = max(need, _LAYER_FEEL_TARGET - temp)
             wear = [it for it in items if _counts_for_warmth(it)]
             degrees = sum(_item_degrees(it) for it in wear)
             gap = degrees - need  # 正=穿多，负=穿少

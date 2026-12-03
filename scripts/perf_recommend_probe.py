@@ -27,6 +27,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--mode", choices=("stages", "matrix", "llm"), default="stages")
 ap.add_argument("--repeat", type=int, default=10)
 ap.add_argument("--user-id", default="u_699853bb")
+ap.add_argument("--temp", type=float, default=22.0, help="代表温度（叠穿门控用）")
+ap.add_argument("--tmin", type=float, default=15.0)
+ap.add_argument("--tmax", type=float, default=26.0)
+ap.add_argument("--occasion", default="")
 ap.add_argument("--db", default="sqlite:///C:/Users/31032/.wardrobe/wardrobe.db")
 ap.add_argument("--out", default="")
 args = ap.parse_args()
@@ -84,10 +88,13 @@ ALL_ITEMS = load_items(args.user_id)
 print(f"# user={args.user_id} items={len(ALL_ITEMS)} mode={args.mode}", file=sys.stderr)
 
 
-def make_ctx(occasion="", temp=22.0, tmin=15.0, tmax=26.0):
+def make_ctx(occasion=None, temp=None, tmin=None, tmax=None):
     return RecommendContext(
-        user_id=args.user_id, occasion=occasion,
-        weather_temp=temp, weather_temp_min=tmin, weather_temp_max=tmax,
+        user_id=args.user_id,
+        occasion=args.occasion if occasion is None else occasion,
+        weather_temp=args.temp if temp is None else temp,
+        weather_temp_min=args.tmin if tmin is None else tmin,
+        weather_temp_max=args.tmax if tmax is None else tmax,
         weather_rain="无降雨", weather_rain_prob=0,
         temp_pref={}, constraints={}, shown_outfit_ids=[], rejected_cores=[],
         body_shape=None, long_term_prefs={}, user_profile={}, profile_source="none",
@@ -159,7 +166,9 @@ def run_stages():
         print(f"  stage run {i + 1}/{args.repeat}: {total:.0f} ms", file=sys.stderr)
     out = {
         "config": {"user": args.user_id, "items": len(ALL_ITEMS),
-                   "occasion": "", "temp": 22.0, "repeat": args.repeat},
+                   "occasion": args.occasion, "temp": args.temp,
+                   "tmin": args.tmin, "tmax": args.tmax,
+                   "repeat": args.repeat},
         "totals": _summary([r["total_ms"] for r in samples]),
         "stages": {
             k: _summary([r[k] for r in samples])
