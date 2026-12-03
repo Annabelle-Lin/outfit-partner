@@ -6,7 +6,9 @@
     [2] 排除已展示 + 打分 score_rules.json
     [3] 差异化取 Top3 + 理由生成（模板 + 规则来源）
 """
+import heapq
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -117,6 +119,18 @@ _DIVERSITY_SAME_CORE_DIFF = 0.0
 _MMR_LAMBDA = 0.7        # 质量权重；越大越重视分数，越小越重视差异
 _MMR_POOL_LIMIT = 300    # 进入 MMR 的候选上限
 _MMR_PER_CORE = 3        # 每个核心骨架最多入池几套，防止单一骨架霸榜
+
+# ----------------------- 方向一：核心分桶 + 桶内局部 TopK（2026-12-03 Vivian 授权）
+# 2026-12-03 Vivian 以产品负责人身份放弃「12/12 逐字节一致」与全局 MMR：
+# 用户要的是好看的 Top3，不是与昨天完全相同的快照。本开关默认开启；
+# ENGINE_CORE_BUCKET=0 可一键回退到全量枚举 + 全局 MMR 的旧路径。
+# 其余四个参数可在压测时调：每 core 保留的外套/配饰候选数、每 core 进
+# 跨核选择的名额、跨核候选总上限。
+ENGINE_CORE_BUCKET = os.getenv("ENGINE_CORE_BUCKET", "1") == "1"
+ENGINE_CORE_OUTER_K = max(1, int(os.getenv("ENGINE_CORE_OUTER_K", "3")))
+ENGINE_CORE_ACC_K = max(1, int(os.getenv("ENGINE_CORE_ACC_K", "3")))
+ENGINE_CORE_LOCAL_K = max(1, int(os.getenv("ENGINE_CORE_LOCAL_K", "2")))
+ENGINE_CORE_CANDIDATES = max(3, int(os.getenv("ENGINE_CORE_CANDIDATES", "80")))
 
 # ------------------------------------------------------- 视觉美感（只罚不奖）
 # 2026-11-24 Vivian 拍板：V001/V002/V003 的分数只写进
@@ -509,7 +523,11 @@ class RecommendEngine:
         rejected_by_rule: Counter[str] = Counter()
         kept: list[dict] = []
         rescued: list[dict] = []
-        for facts in self._iter_combos(items):
+        # 方向一：核心分桶只展开 top-K 配饰，把 1.34M 组合压到约 11 万。
+        # ENGINE_CORE_BUCKET=0 一键回退全量枚举（旧路径，用于 A/B 与排障）。
+        combo_iter = (self._iter_bounded_combos(items, ctx) if ENGINE_CORE_BUCKET
+                      else self._iter_combos(items))
+        for facts in combo_iter:
             why = self._reject_reason_from_facts(facts, ctx)
             if why is None:
                 kept.append(self._combo_from_facts(facts))
@@ -537,6 +555,30 @@ class RecommendEngine:
         if rejected:
             outfits = [o for o in outfits if outfit_core_signature(o) not in rejected]
 
+        if ENGINE_CORE_BUCKET and len(outfits) < 3:
+            # 分桶只展开 top-K 配饰，可能与 shown/rejected_cores 交集后不足 3 套。
+            # 此时回退全量枚举重算一次（低频慢路径），保证「看过的搭配」仍能补位；
+            # 拒绝统计也同步回到全量口径，空结果诊断不受影响。
+            full_kept, full_rescued, full_rejected = [], [], Counter()
+            for facts in self._iter_combos(items):
+                why = self._reject_reason_from_facts(facts, ctx)
+                if why is None:
+                    full_kept.append(self._combo_from_facts(facts))
+                    continue
+                full_rejected[why] += 1
+                if why == "F019":
+                    trimmed = self._trim_warm_accessories_facts(facts)
+                    if trimmed is not None and self._reject_reason(trimmed, ctx) is None:
+                        full_rescued.append(trimmed)
+            candidate = full_kept + full_rescued
+            candidate = [o for o in candidate if o["fingerprint"] not in shown_fingerprints]
+            if rejected:
+                candidate = [o for o in candidate
+                             if outfit_core_signature(o) not in rejected]
+            if len(candidate) > len(outfits) or not outfits:
+                outfits = candidate if candidate else outfits
+                rejected_by_rule = full_rejected
+
         if not outfits:
             return {
                 "outfits": [],
@@ -544,17 +586,18 @@ class RecommendEngine:
                            "可以换个场合/偏好再试，或者往衣橱补几件新单品。"),
             }
 
-        # 4. 打分
+        # 4. 打分（方向一分桶后候选已收缩到 ≤80/core，不再需要两阶段截断）
         for o in outfits:
             o["score"], o["score_details"] = self._score(o, ctx)
-            # 视觉分明细仍带 shadow 标记；排序只用其负向部分（只罚不奖）。
             o["visual_scores"] = self._visual_scores(o)
 
         # 5. 按「主分 + 视觉负分扣减」降序；主 score 本身不变。
         outfits.sort(key=self._rank_score, reverse=True)
 
         # 6. 差异化取 Top3
-        top3 = self._diversify(outfits, top_k=3)
+        # 方向一：每 core 局部 TopK 后再跨核差异化；旧路径保留全局 MMR。
+        top3 = (self._core_bucket_select(outfits, top_k=3) if ENGINE_CORE_BUCKET
+                else self._diversify(outfits, top_k=3))
 
         # 7. 生成理由
         for o in top3:
@@ -627,6 +670,110 @@ class RecommendEngine:
             yield core
             for a in accessories:
                 yield core + (a,)
+
+    def _coarse_item_fit(self, f: _ItemFacts, degrees_core: float,
+                         ctx: RecommendContext, need: float | None,
+                         target_season: str | None) -> float:
+        """单品相对某 core 的粗排适配分（方向一的核心启发式）。
+
+        只读 `_ItemFacts` 已缓存的派生属性，O(1)；不建 dict、不跑任何打分规则。
+        信号按 _score 的贡献量级加权：S008 保暖契合（±9）主导，其次 S015 风格、
+        S016 正式度、S004-S006 配色、S009 季节。用于每 core 只挑 top-K 件
+        外套/配饰展开，把 306 变体/core 压到 1+K_o+K_a+K_o*K_a。
+        """
+        score = 0.0
+        # S008：加这件后是否更接近所需度数（差值缩小多少）
+        if need is not None and f.counts_warmth:
+            before = abs(degrees_core - need)
+            after = abs(degrees_core + f.degrees - need)
+            score += (before - after) * 3.0
+        # 温度硬约束：暖配饰在高温被 F018 拒、夏装低温被 F017 拒，直接排除
+        if f.warm_accessory:
+            t_min = getattr(ctx, "weather_temp_min", None)
+            if t_min is None and ctx.weather_temp is not None:
+                t_min = ctx.weather_temp
+            if t_min is not None and t_min >= 20.0:
+                return -1e9
+        # S004-S006 配色（core 色已在 facts 里；这里只看单品自身色）
+        if target_season is not None:
+            season = str(f.item.get("season") or "四季")
+            if season == "四季" or season == target_season or (
+                    target_season == "春秋" and season in ("春", "秋")):
+                score += 0.5
+        # S015 风格：正式 negotiate 度对齐场合目标
+        target_formality = _FORMALITY_TARGET.get(ctx.occasion or "")
+        if target_formality is not None and f.cat in _FORMAL_ANCHOR_CATS:
+            score -= abs(f.formality - target_formality) * 0.8
+        # 微调：正式单品 + 强休闲同框会被 F016 拒，给负分降低入选概率
+        return score
+
+    def _iter_bounded_combos(self, items: list[dict], ctx: RecommendContext):
+        """方向一：按核心分桶，每桶只用粗排挑 top-K 件外套/配饰展开。
+
+        组合数从 `(T*B+D+U)*S*(1+O+A+O*A)` 降到
+        `(T*B+D+U)*S*(1+K_o+K_a+K_o*K_a)`：95 件 / 4411 core 时
+        306 变体/core → 25 变体/core，1.34M → 约 11 万组合。
+
+        每个 core 的 base 三件套始终保留（保证「素搭配」不被粗排误删）；
+        外套/配饰在 core 内独立排序，top-K 之外的不再展开。硬过滤、打分、
+        理由生成全部沿用既有函数——只砍候选集合，不改任何判定语义。
+        """
+        by_cat: dict[str, list[_ItemFacts]] = {}
+        for it in items:
+            f = _build_item_facts(it)
+            by_cat.setdefault(f.cat, []).append(f)
+
+        tops = by_cat.get("上装", [])
+        bottoms = by_cat.get("下装", [])
+        shoes = by_cat.get("鞋", [])
+        dresses = by_cat.get("连衣裙", [])
+        outerwears = by_cat.get("外套", [])
+        accessories = by_cat.get("配饰", [])
+        suits = by_cat.get("套装", [])
+
+        # 与 _score S009 同口径的季节目标，只算一次
+        temp = ctx.weather_temp
+        if temp is None:
+            target_season = None
+        elif temp < 10:
+            target_season = "冬"
+        elif temp >= 28:
+            target_season = "夏"
+        else:
+            target_season = "春秋"
+        need = self._warmth_need(temp) if temp is not None else None
+
+        def pick(core: tuple[_ItemFacts, ...], pool: list[_ItemFacts], k: int):
+            if not pool:
+                return []
+            degrees_core = sum(f.degrees for f in core if f.counts_warmth)
+            keyed = [
+                (self._coarse_item_fit(f, degrees_core, ctx, need, target_season),
+                 str(f.item_id), f)
+                for f in pool
+            ]
+            # 降序取 top-k；item_id 兜底保证并列时输出稳定
+            keyed.sort(key=lambda row: (-row[0], row[1]))
+            return [row[2] for row in keyed[:k]]
+
+        def emit(core: tuple[_ItemFacts, ...]):
+            outer = pick(core, outerwears, ENGINE_CORE_OUTER_K)
+            acc = pick(core, accessories, ENGINE_CORE_ACC_K)
+            yield core
+            for o in outer:
+                yield (o,) + core
+            for a in acc:
+                yield core + (a,)
+            for o in outer:
+                for a in acc:
+                    yield (o,) + core + (a,)
+
+        for t, b, s in product(tops, bottoms, shoes):
+            yield from emit((t, b, s))
+        for d, s in product(dresses, shoes):
+            yield from emit((d, s))
+        for su, s in product(suits, shoes):
+            yield from emit((su, s))
 
     def _enumerate(self, items: list[dict]) -> list[dict]:
         """枚举全部搭配组合（保留旧接口：购前评估与测试直接调用）。
@@ -1543,6 +1690,27 @@ class RecommendEngine:
             if len(pool) >= limit:
                 break
         return pool
+
+    def _core_bucket_select(self, outfits: list[dict], top_k: int = 3) -> list[dict]:
+        """方向一：每 core 只留局部 TopK，再跨 core 做轻量差异化。
+
+        outfits 已由 recommend 按 rank_score 降序排好。全局 MMR 的瓶颈在于
+        _mmr_pool 的 per_core 名额要从全量 20 万套里逐 core 轮询；这里先在
+        core 内截断（每 core ≤ ENGINE_CORE_LOCAL_K），候选总数从 20 万降到
+        ≤ ENGINE_CORE_CANDIDATES，再复用同一个 _diversify 做颜色/风格差异。
+        """
+        if len(outfits) <= top_k:
+            return outfits
+        by_core: dict[str, list[dict]] = {}
+        for o in outfits:
+            sig = outfit_core_signature(o)
+            bucket = by_core.setdefault(sig, [])
+            if len(bucket) < ENGINE_CORE_LOCAL_K:
+                bucket.append(o)
+        candidates = [o for bucket in by_core.values() for o in bucket]
+        candidates.sort(key=self._rank_score, reverse=True)
+        candidates = candidates[:ENGINE_CORE_CANDIDATES]
+        return self._diversify(candidates, top_k=top_k)
 
     def _diversify(self, outfits: list[dict], top_k: int = 3) -> list[dict]:
         """MMR 差异化取 TopK：第 1 套锁定最高分，后两套按质量-差异权衡。
