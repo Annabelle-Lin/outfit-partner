@@ -34,9 +34,12 @@ _LOG = logging.getLogger("wardrobe.recommend_cache")
 ENABLED = os.environ.get("WARDROBE_RECOMMEND_CACHE", "1") != "0"
 TTL = int(os.environ.get("WARDROBE_RECOMMEND_CACHE_TTL", str(8 * 60)))
 MAX_ENTRIES = int(os.environ.get("WARDROBE_RECOMMEND_CACHE_MAX", "128"))
-# singleflight：占位 lease 与等待上限（秒）。等待上限 < 一次引擎 P95，避免久等。
-LEASE = float(os.environ.get("WARDROBE_CACHE_LEASE", "90"))
-WAIT = float(os.environ.get("WARDROBE_CACHE_WAIT", "8"))
+# singleflight：占位 lease 与等待上限（秒）。
+# 2026-12-03 Core Bucketing 后冷启动 P50 2.75s / P95 2.83s，原先为 28s 时代
+# 设的 lease 90s / wait 8s 过长：进程崩溃后占位要 90s 才自然过期。收紧到
+# 15s（>P95 约 5× 余量）/ 5s（>P95 约 1.8×，超时则各自计算）。
+LEASE = float(os.environ.get("WARDROBE_CACHE_LEASE", "15"))
+WAIT = float(os.environ.get("WARDROBE_CACHE_WAIT", "5"))
 POLL_INTERVAL = 0.12
 
 

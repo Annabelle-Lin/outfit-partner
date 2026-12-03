@@ -7,6 +7,7 @@
 - 挂载前端静态页面（frontend/），实现前后端一体化调试
 """
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -34,12 +35,16 @@ async def lifespan(app: FastAPI):
     # 常驻城市天气：启动即预热一轮，之后每 30 分钟刷新。
     # 后台任务不阻塞服务就绪；关闭时取消，避免进程退出时还在跑外部请求。
     prefetch_task = asyncio.create_task(weather.prefetch_loop())
-    # P0.5 首页推荐缓存预热：等天气缓存就绪后，后台线程为演示账号预跑一次首页推荐。
-    # 引擎冷启动约 28s，放线程里异步跑，不阻塞服务就绪；失败静默，不影响主链路。
-    warm_task = asyncio.create_task(_warm_recommend_cache())
+    # 首页推荐缓存预热：默认关闭。Core Bucketing 后冷启动仅 2.75s，生产多用户
+    # 预热单个演示账号意义不大；演示环境显式设 WARDROBE_WARM_CACHE=1 再开启。
+    # 失败静默，不影响主链路。
+    warm_task = None
+    if os.environ.get("WARDROBE_WARM_CACHE", "0") == "1":
+        warm_task = asyncio.create_task(_warm_recommend_cache())
     yield
     prefetch_task.cancel()
-    warm_task.cancel()
+    if warm_task is not None:
+        warm_task.cancel()
 
 
 async def _warm_recommend_cache() -> None:
