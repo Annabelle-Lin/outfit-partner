@@ -404,12 +404,61 @@ def _clarify_response(session: ChatSession, needs: list[str] | None = None) -> d
     }
 
 
-def _travel_clarify_response(session: ChatSession, text: str = "") -> dict:
-    """旅游场景缺目的地时反问：去哪个城市、玩几天。"""
+def _is_business_trip(occasion: str | None) -> bool:
+    """出差是出行场合，但不能用当前城市天气硬套——必须问目的地。"""
+    return "出差" in (occasion or "")
+
+
+def _local_city_of(session: ChatSession, user) -> str:
+    """用户资料城市优先，其次会话天气城市（首页预览已带本地天气）。"""
+    return ((getattr(user, "city", "") or getattr(session, "weather_city", "") or "").strip())
+
+
+def _is_local_destination_answer(text: str, session: ChatSession, user) -> bool:
+    """「就本地出差 / 不去外地 / 直接说本地城市」= 不出城，按本地天气继续。
+
+    只对出差生效：旅游问「去哪玩」时答本地不符合语义，保持原旅游链路不动。
+    """
+    if not _is_business_trip(session.occasion):
+        return False
+    t = (text or "").strip()
+    if any(w in t for w in ("本地", "本市", "同城", "不去外地", "没去外地",
+                            "不出城", "没出城", "就在本地", "就本地")):
+        return True
+    city = _extract_dest_city(t)
+    local = _local_city_of(session, user)
+    return bool(city and local and city == local)
+
+
+def _finish_local_destination(session: ChatSession, user) -> None:
+    """本地出差收口：清掉等待态，保持出差场合，沿用本地天气。"""
+    local = _local_city_of(session, user) or "本地"
+    if local != "本地":
+        session.weather_city = local
+    _set_constraint(session, "travel_pending", False)
+    _set_constraint(session, "destination_pending", False)
+    _set_constraint(session, "destination_confirmed", True)
+    _set_constraint(session, "destination", local)
+    _set_constraint(session, "destination_is_local", True)
+    _set_constraint(session, "occasion_confirmed", True)
+    _pop_constraint(session, "waiting_slots")
+    _pop_constraint(session, "clarify_pending")
+
+
+def _travel_clarify_response(session: ChatSession, text: str = "",
+                             occasion: str = "旅游") -> dict:
+    """出行场景缺目的地时反问；出差/旅游共用等待态，但问法按场合区分。"""
     days = _extract_travel_days(text)
     _set_constraint(session, "travel_pending", True)
     _set_constraint(session, "travel_days", days)
-    question = "你要去哪个城市玩？告诉我城市名（比如 厦门、北京），我按当地未来几天的天气给你搭配。"
+    _set_constraint(session, "waiting_slots", ["destination"])
+    _set_constraint(session, "destination_pending", True)
+    _set_constraint(session, "destination_confirmed", False)
+    if _is_business_trip(occasion):
+        question = ("你要去哪里出差呀？告诉我城市名（比如 北京、上海），我按当地天气给你搭配；"
+                    "如果就在本地，直接说「本地出差」。")
+    else:
+        question = "你要去哪个城市玩？告诉我城市名（比如 厦门、北京），我按当地未来几天的天气给你搭配。"
     return {
         "message_id": utils.gen_id("m"),
         "role": "agent",
@@ -420,6 +469,7 @@ def _travel_clarify_response(session: ChatSession, text: str = "") -> dict:
         "clarify": {
             "missing": ["destination"],
             "question": question,
+            "slots": ["destination"],
             "options": {"cities": ["厦门", "北京", "上海", "成都", "哈尔滨", "昆明", "三亚", "西安"]},
         },
     }
@@ -3026,6 +3076,11 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
                              or _classify_intent(text_now) in ("free_text", "echo")):
                     session.occasion = _occ
                     _set_constraint(session, "occasion_confirmed", True)
+                    # 出差是异地出行场合：本句没带城市时，先挂待追问槽位，
+                    # 不能拿当前城市天气直接推荐（杭州→哈尔滨会严重误导）。
+                    if _is_business_trip(_occ) and not _extract_dest_city(text_now):
+                        _set_constraint(session, "destination_pending", True)
+                        _set_constraint(session, "destination_confirmed", False)
                     if action in ("free_text", "echo", "recommend", "weather"):
                         action = "recommend"
             if session.weather_temp is None or (_pending and "weather" in _missing):
@@ -3069,6 +3124,22 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         payload=payload,
     )
     db.add(msg)
+
+    # 出差目的地门禁（2026-12-03 业务漏洞）：出差默认是异地，不能用用户当前城市
+    # 天气直接出方案。澄清选项答「出差」或首句说「出差穿什么」但没给城市时，
+    # 统一落到 waiting_slots=['destination']，问到城市后再走既有 travel 天气链路。
+    # 本地出差在此直接收口，不进 travel，继续用本地天气。
+    _dest_state = session.constraints or {}
+    if (action in ("recommend", "free_text", "echo", "weather")
+            and _is_business_trip(session.occasion)
+            and not _dest_state.get("destination_confirmed")
+            and not _extract_dest_city(text_now)):
+        if _is_local_destination_answer(text_now, session, user):
+            _finish_local_destination(session, user)
+        else:
+            _resp = _travel_clarify_response(session, text_now, occasion="出差")
+            db.commit()
+            return ok(data=_resp)
 
     # 人设/呼唤：固定答案，不检索、不调 LLM、不走推荐流程。
     if action == "persona":
@@ -3119,6 +3190,13 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         payload = {**payload, "selection_advice": True}
         action = "knowledge"
 
+    # 本地出差兜底：答「就本地出差 / 不去外地 / 本地城市名」时不进 travel，
+    # 保持出差场合并用本地天气继续推荐；等待槽位在这里一次性清干净。
+    if (action == "travel" and _is_business_trip(session.occasion)
+            and _is_local_destination_answer(text_now, session, user)):
+        _finish_local_destination(session, user)
+        action = "recommend"
+
     # 旅游场景：目的地未来天气驱动推荐。
     # 用户去的是另一座城市，绝不能用当前城市的实时天气，也不用前端传来的天气。
     travel_info: dict | None = None
@@ -3131,7 +3209,8 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         _stages["dest_parse_ms"] = round((time.perf_counter() - _s) * 1000, 1)
         if not dest:
             # 与上面的澄清卡同理：先写 travel_pending，再提交，否则下一句补城市时收不到状态
-            _resp = _travel_clarify_response(session, text_now)
+            _resp = _travel_clarify_response(session, text_now,
+                                             occasion=session.occasion or "旅游")
             db.commit()
             return ok(data=_resp)
 
@@ -3200,7 +3279,12 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         _set_constraint(session, "travel_days", days)
         _set_constraint(session, "travel_departure_offset", offset)
         _set_constraint(session, "travel", summary)
+        _set_constraint(session, "destination", dest)
+        _set_constraint(session, "destination_pending", False)
+        _set_constraint(session, "destination_confirmed", True)
+        _set_constraint(session, "destination_is_local", False)
         _set_constraint(session, "occasion_confirmed", True)
+        _pop_constraint(session, "waiting_slots")
         _pop_constraint(session, "clarify_pending")
         # LLM 文案只拿剩余时间；超时由 _run_recommend 内的模板回复兜底
         travel_llm_timeout = max(2.0, min(
