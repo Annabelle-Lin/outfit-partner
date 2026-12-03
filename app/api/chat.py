@@ -25,8 +25,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app import config, schemas, security, utils, recommend_cache
+from app.agent import climate
 from app.agent.engine import RecommendContext, outfit_core_signature
-from app.api.weather import _fetch_weather, _fetch_forecast, forecast_summary, _CITY_COORDS, _geocode_city
+from app.api.weather import (_fetch_weather, _fetch_forecast, forecast_summary,
+                             cached_weather, _CITY_COORDS, _geocode_city)
 from app.agent.kb import KnowledgeIndex
 from app.agent.llm import (ask, classify_intent, check_domain, classify, weather_reply,
                            reply as llm_reply, trend as llm_trend, normalize_answer_text)
@@ -53,7 +55,9 @@ def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSessio
                     user: User, profile: dict, temp_pref: dict) -> tuple | None:
     """构造首页推荐缓存键；不满足纯净条件时返回 None（不缓存）。"""
     cons = session.constraints or {}
-    if set(cons) - {"scene"}:
+    # 气候快照是灰度期的天气派生数据，不是会话业务状态；允许它存在，
+    # 但必须作为 key 的一部分，否则同城不同湿度/风速会串缓存。
+    if set(cons) - {"scene", "climate"}:
         return None
     if session.shown_outfit_ids or cons.get("rejected_cores"):
         return None
@@ -77,6 +81,7 @@ def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSessio
         session.weather_rain,
         getattr(session, "weather_rain_prob", None),
         session.weather_city,
+        json.dumps(cons.get("climate") or {}, sort_keys=True, ensure_ascii=False, default=str),
         user.body_shape or "",
         getattr(user, "wardrobe_goal", "") or "",
         json.dumps(profile, sort_keys=True, ensure_ascii=False, default=str),
@@ -495,6 +500,38 @@ def _pop_constraint(session: ChatSession, key: str) -> None:
     d.pop(key, None)
     session.constraints = d
     flag_modified(session, "constraints")
+
+
+def _climate_snapshot(weather: dict | None, city: str = "") -> dict | None:
+    """把天气回包压成气候快照（灰度关闭时恒为 None，不写入会话）。
+
+    老前端的 payload 只有温度；湿度/风速/体感从后端同城天气缓存补齐，
+    缓存没有再用城市纬度兜底。全程不打外网，避免为补参数拖慢推荐。
+    """
+    if not climate.CLIMATE_MODIFIER:
+        return None
+    city = str(city or "").strip()
+    if not city:
+        return None
+    data = dict(weather) if isinstance(weather, dict) else {}
+    cached = cached_weather(city) or {}
+    for key in ("humidity", "wind_kmh", "apparent_temp", "latitude"):
+        if data.get(key) is None and cached.get(key) is not None:
+            data[key] = cached[key]
+    coords = _CITY_COORDS.get(city)
+    latitude = data.get("latitude")
+    if latitude is None and coords:
+        latitude = coords[0]
+    snap = climate.snapshot_from_weather(data, city=city, latitude=latitude)
+    # 空 delta 也要保留快照：纬度本身就是气候输入（哈尔滨 -20℃ 靠它触发告警）。
+    return snap
+
+
+def _remember_climate(session: ChatSession, weather: dict | None, city: str = "") -> None:
+    """气候快照随会话落库；无有效天气时不写，保持旧会话结构不变。"""
+    snap = _climate_snapshot(weather, city or session.weather_city)
+    if snap is not None:
+        _set_constraint(session, "climate", snap)
 
 
 def _append_shown_outfits(session: ChatSession, outfit_ids: list[str]) -> None:
@@ -1781,6 +1818,7 @@ def _build_recommend_ctx(session: ChatSession, user: User, item_dicts: list[dict
         weather_temp_max=getattr(session, "weather_temp_max", None),
         weather_rain=session.weather_rain,
         weather_rain_prob=getattr(session, "weather_rain_prob", None),
+        climate=(session.constraints or {}).get("climate"),
         temp_pref={"color": session.temp_pref_color, "style": session.temp_pref_style}
         if (session.temp_pref_color or session.temp_pref_style) else {},
         constraints=session.constraints or {},
@@ -1858,6 +1896,10 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         _engine_ms = round((time.perf_counter() - _engine_t0) * 1000, 1)
         outfits = result.get("outfits", [])
         content = None
+        # 极端寒冷告警：引擎只在 <0℃ 且衣橱确实挡不住时给出。
+        # 写进会话约束，命中缓存的本轮也能读到，并作为前端结构化信号返回。
+        if isinstance(result, dict) and result.get("climate_alert"):
+            _set_constraint(session, "climate_alert", result["climate_alert"])
 
     # 更新会话：扣减剩余次数、记录已展示
     session.remaining_count = max(0, session.remaining_count - deduct)
@@ -1953,6 +1995,13 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         _label = _travel.get("departure_label") or ""
         if _label and _label not in content:
             content = f"这是按{_label}的天气给你搭的。\n\n" + content
+    # 极端寒冷：诚实播报衣橱能力上限，措辞只说「建议到当地补装备」，
+    # 温和天气（春秋差几度）绝不走这条分支，避免变成天天弹窗的推销员。
+    _alert = (session.constraints or {}).get("climate_alert")
+    if isinstance(_alert, dict) and _alert.get("message") and content:
+        _prefix = f"【保暖不足提醒】{_alert['message']}\n\n"
+        if _prefix not in content:
+            content = _prefix + content
     # 缓存必须写最终文案：LLM 失败时模板兜底在上方才生成，提前写会存进空 content。
     # 只有持有占位的计算者写缓存；无论成功失败都释放占位，别让并发方白等整个 lease。
     if _owner is not None:
@@ -2004,6 +2053,11 @@ def _resolve_weather(req_weather, user):
             self.temp_max = d.get("temp_max")
             self.temp_min = d.get("temp_min")
             self.rain_probability = d.get("rain_probability")
+            # 地域气候修正（灰度）：后端自取天气时把气候维度一并带给会话。
+            self.humidity = d.get("humidity")
+            self.wind_kmh = d.get("wind_kmh")
+            self.apparent_temp = d.get("apparent_temp")
+            self.latitude = d.get("latitude")
             self.source = d.get("source") or "open-meteo"
 
     return _W(data), "realtime"
@@ -2065,6 +2119,7 @@ def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> N
             if len(hit) >= 8:
                 session.weather_temp_min = hit[6]
                 session.weather_temp_max = hit[7]
+            _remember_climate(session, cached_weather(city), city)
             return
 
         # 缓存未命中：默认交给后台线程预热，本次沿用 session 已有天气值。
@@ -2086,6 +2141,7 @@ def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> N
                     data.get("source") or "realtime",
                     session.weather_temp_min, session.weather_temp_max,
                 )
+                _remember_climate(session, data, city)
                 return
 
         with _WEATHER_PREFETCH_LOCK:
@@ -2147,10 +2203,13 @@ def warm_home_cache(user_id: str | None = None) -> dict:
         item_dicts = _items_to_dicts(items)
         profile, source = utils.recommendation_profile(
             user.profile_prefs or {}, user.styles or [], item_dicts)
-        # 构造与首页一致的伪 session（不落库）：scene=home、无临时偏好、shown 为空
+        # 构造与首页一致的伪 session（不落库）：scene=home、无临时偏好、shown 为空。
+        # 气候快照必须与 create_session 同源，否则首页缓存键对不上、预热白跑。
+        _warm_snap = _climate_snapshot(data, city)
         pseudo = SimpleNamespace(
             user_id=user.user_id,
-            constraints={"scene": "home"},
+            constraints=({"scene": "home", "climate": _warm_snap}
+                         if _warm_snap is not None else {"scene": "home"}),
             shown_outfit_ids=[],
             weather_temp=data.get("temp"),
             weather_temp_min=data.get("temp_min"),
@@ -2206,6 +2265,12 @@ def create_session(req: schemas.ChatSessionCreate, request: Request, db: Session
     _initial_constraints: dict = {}
     if (req.scene or "") == "home":
         _initial_constraints["scene"] = "home"
+    # 地域气候修正（灰度）：建会话即冻结气候快照，后续所有推荐读到同一份。
+    _weather_dict = (weather.model_dump() if hasattr(weather, "model_dump")
+                     else vars(weather) if weather is not None else None)
+    _snap = _climate_snapshot(_weather_dict, weather.city if weather else (user.city or ""))
+    if _snap is not None:
+        _initial_constraints["climate"] = _snap
     session = ChatSession(
         session_id=utils.gen_id("s"),
         user_id=req.user_id,
@@ -2936,6 +3001,7 @@ def _make_ctx(session, user) -> RecommendContext:
         weather_temp_max=getattr(session, "weather_temp_max", None),
         weather_rain=session.weather_rain,
         weather_rain_prob=getattr(session, "weather_rain_prob", None),
+        climate=(session.constraints or {}).get("climate"),
         temp_pref={"color": session.temp_pref_color, "style": session.temp_pref_style}
         if (session.temp_pref_color or session.temp_pref_style) else {},
         constraints=session.constraints or {},
@@ -3254,6 +3320,8 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         summary["departure_label"] = (
             f"{_dw}（出发首日）" if days == 1 else f"{_dw}起 {days} 天")
         summary["departure_offset"] = offset
+        # 地域气候修正（灰度）：目的地体感/风速/纬度取代本地快照。
+        _remember_climate(session, summary, dest)
 
         # 用目的地代表温度覆盖会话天气（26℃ 法按体感均温计算）
         session.weather_city = summary["city"]
@@ -3316,6 +3384,7 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
             session.weather_rain = passed_w.get("rain") or "未知"
             session.weather_rain_prob = passed_w.get("rain_probability")
             session.weather_source = "realtime"
+            _remember_climate(session, passed_w, session.weather_city)
         else:
             _refresh_session_weather(db, session, user)
 
@@ -3907,6 +3976,9 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         "content": agent_msg.content,
         "outfits": outfits,
         "remaining_count": session.remaining_count,
+        # 结构化信号：前端可据此展示「衣橱挡不住严寒」的提示条；
+        # 无告警时为 None，不影响前端契约。
+        "climate_alert": (session.constraints or {}).get("climate_alert"),
     })
 
 

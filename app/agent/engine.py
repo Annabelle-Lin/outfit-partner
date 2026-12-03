@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app import config
+from app.agent import climate
 from app.agent.garment_profile import (
     _norm_sub as normalize_sub_category,
     effective_warmth_named,
@@ -470,6 +471,9 @@ class RecommendContext:
     weather_rain: str | None = None
     # 降雨概率（0-100）；None 表示未知。比「rain」文案更可靠
     weather_rain_prob: float | None = None
+    # 地域气候修正快照（见 app/agent/climate.py）。None 表示未知/灰度关闭，
+    # 引擎完整回落到旧的「只看气温」口径，保证 12/12 等价性基线不受影响。
+    climate: dict | None = None
     temp_pref: dict | None = None
     constraints: dict | None = None
     shown_outfit_ids: list | None = None
@@ -543,7 +547,15 @@ class RecommendEngine:
         # ENGINE_CORE_BUCKET=0 一键回退全量枚举（旧路径，用于 A/B 与排障）。
         combo_iter = (self._iter_bounded_combos(items, ctx) if ENGINE_CORE_BUCKET
                       else self._iter_combos(items, ctx))
+        # 地域气候修正（灰度）：顺手记下衣橱在本次气候下的最大可达保暖，
+        # 只在极端寒冷时用于「衣橱挡不住」告警，不参与任何过滤/排序。
+        climate_snap = self._climate_of(ctx)
+        max_capacity = 0.0
         for facts in combo_iter:
+            if climate_snap and self._capacity_eligible(facts):
+                cap = self._effective_degrees(facts, climate_snap)
+                if cap > max_capacity:
+                    max_capacity = cap
             why = self._reject_reason_from_facts(facts, ctx)
             if why is None:
                 kept.append(self._combo_from_facts(facts))
@@ -558,7 +570,9 @@ class RecommendEngine:
         outfits = kept + rescued
         if not outfits:
             # 兜底提示：按拒绝原因给出可执行的诊断，绝不只说「没有满足约束的搭配」
-            return {"outfits": [], "reason": self._diagnose_empty(ctx, rejected_by_rule)}
+            return self._with_climate_alert(
+                {"outfits": [], "reason": self._diagnose_empty(ctx, rejected_by_rule)},
+                self._climate_alert(ctx, max_capacity))
 
         # 3. 排除已展示（用 items 的 id 集合做指纹）
         shown_fingerprints = set(ctx.shown_outfit_ids)
@@ -577,6 +591,10 @@ class RecommendEngine:
             # 拒绝统计也同步回到全量口径，空结果诊断不受影响。
             full_kept, full_rescued, full_rejected = [], [], Counter()
             for facts in self._iter_combos(items, ctx):
+                if climate_snap and self._capacity_eligible(facts):
+                    cap = self._effective_degrees(facts, climate_snap)
+                    if cap > max_capacity:
+                        max_capacity = cap
                 why = self._reject_reason_from_facts(facts, ctx)
                 if why is None:
                     full_kept.append(self._combo_from_facts(facts))
@@ -596,11 +614,11 @@ class RecommendEngine:
                 rejected_by_rule = full_rejected
 
         if not outfits:
-            return {
+            return self._with_climate_alert({
                 "outfits": [],
                 "reason": ("符合今天天气的搭配都看过了（或和你说过不喜欢的组合很像）。"
                            "可以换个场合/偏好再试，或者往衣橱补几件新单品。"),
-            }
+            }, self._climate_alert(ctx, max_capacity))
 
         # 4. 打分（方向一分桶后候选已收缩到 ≤80/core，不再需要两阶段截断）
         for o in outfits:
@@ -620,7 +638,9 @@ class RecommendEngine:
             o["reason"] = self._generate_reason(o, ctx)
             o["outfit_id"] = o["fingerprint"]
 
-        return {"outfits": [self._to_response(o) for o in top3]}
+        return self._with_climate_alert(
+            {"outfits": [self._to_response(o) for o in top3]},
+            self._climate_alert(ctx, max_capacity))
 
     @staticmethod
     def _combo_from_facts(facts: tuple[_ItemFacts, ...]) -> dict:
@@ -1059,8 +1079,11 @@ class RecommendEngine:
                 return "F002"
 
         wear = [it for it in items if _counts_for_warmth(it)]
-        degrees = sum(_item_degrees(it) for it in wear)
-        need = self._warmth_need(temp)
+        # 地域气候修正（灰度）：need_fit 用体感折算温度；折扣只落在非防风外层。
+        # 开关关闭时 snap=None，下面两行与旧实现逐字节等价。
+        snap = self._climate_of(ctx)
+        degrees = self._effective_degrees(wear, snap)
+        need, _, _ = self._effective_need(temp, snap)
 
         # F009 保暖总额上限：常温 +2.5℃；低温叠穿区放宽到 +4.0℃。
         # 放宽仅限 t<11℃ 且 ENGINE_LAYERING=1：低温 need 已收敛（3℃ 需 16.6），
@@ -1230,8 +1253,10 @@ class RecommendEngine:
             return "F002"
 
         wear = [f for f in facts if f.counts_warmth]
-        degrees = sum(f.degrees for f in wear)
-        need = self._warmth_need(temp)
+        # 镜像原文：灰度关闭时 snap=None，degrees/need 与 _reject_reason_original 一致。
+        snap = self._climate_of(ctx)
+        degrees = self._effective_degrees(wear, snap)
+        need, _, _ = self._effective_need(temp, snap)
 
         # F009 保暖总额上限（镜像原文：低温叠穿区 +4.0，常温 +2.5）
         cap_extra = 4.0 if (ENGINE_LAYERING and temp < _LAYER_TEMP_CEIL) else 2.5
@@ -2068,6 +2093,113 @@ class RecommendEngine:
             return raw
         # 11℃ 时 15.0；每低 1℃ 只再加 0.2℃，5℃ 约 16.2、-5℃ 约 18.2
         return round(LOW_TEMP_NEED_BASE + (LOW_TEMP_LINEAR_BOUNDARY - t) * LOW_TEMP_SLOPE, 1)
+
+    # ------------------------------------------- 地域气候修正（灰度）
+    @staticmethod
+    def _climate_of(ctx: RecommendContext) -> dict | None:
+        """灰度关闭或快照缺失时返回 None：所有气候分支自动退化为旧口径。"""
+        if not climate.CLIMATE_MODIFIER:
+            return None
+        return getattr(ctx, "climate", None) or None
+
+    @staticmethod
+    def _effective_need(temp: float | None, snap: dict | None) -> tuple[float, float, float]:
+        """返回 (need_fit, need_truth, delta)。
+
+        need_fit 用于 F009/F010/F011/F012 硬过滤，仍沿用低温收敛公式；
+        need_truth 是物理上诚实的 26 - t_eff，只用于极端寒冷告警与文案。
+        """
+        base = RecommendEngine._warmth_need(temp)
+        if not snap or temp is None:
+            return base, base, 0.0
+        delta_raw = (snap.get("delta") or {}).get("total")
+        delta = climate._num(delta_raw) or 0.0
+        t_eff = round(float(temp) - delta, 1)
+        # 过滤需求封顶，避免极寒 + 大风折扣把 F010 下限抬到衣橱永远够不着；
+        # 诚实需求 need_truth 不封顶，告警照常触发。
+        need_fit = min(RecommendEngine._warmth_need(t_eff), climate.FIT_NEED_CAP)
+        return (need_fit,
+                max(1.0, round(COMFORT_TEMP - t_eff, 1)), delta)
+
+    @staticmethod
+    def _is_outer_item(item: dict) -> bool:
+        return (normalize_category(item.get("category")) == "外套"
+                or _layer_of(item) == "outer")
+
+    @staticmethod
+    def _wind_discount(items, snap: dict | None) -> float:
+        """风速 < 20km/h 一律 1.0；大风时只在非防风外层上打温和折扣。"""
+        if not snap:
+            return 1.0
+        wind = climate._num(snap.get("wind_kmh"))
+        if wind is None or wind < climate.WINDPROOF_WIND_START:
+            return 1.0
+        outers = [it for it in items if (it.is_outer if hasattr(it, "is_outer")
+                                         else RecommendEngine._is_outer_item(it))]
+        if not outers:
+            return 1.0
+        return min(climate.windproof_factor(it.item if hasattr(it, "item") else it)
+                   for it in outers)
+
+    @classmethod
+    def _effective_degrees(cls, items, snap: dict | None) -> float:
+        """合计保暖折算；折扣只作用于外层，内层与保暖配饰原样计入。"""
+        factor = cls._wind_discount(items, snap)
+        total = 0.0
+        for it in items:
+            counts = it.counts_warmth if hasattr(it, "counts_warmth") else _counts_for_warmth(it)
+            if not counts:
+                continue
+            outer = it.is_outer if hasattr(it, "is_outer") else cls._is_outer_item(it)
+            deg = it.degrees if hasattr(it, "degrees") else _item_degrees(it)
+            total += deg * (factor if outer else 1.0)
+        return total
+
+    @staticmethod
+    def _capacity_eligible(facts: tuple[_ItemFacts, ...]) -> bool:
+        """只统计「本来就有资格成一套」的组合的最大保暖能力，避免虚高告警。"""
+        cats = {f.cat for f in facts}
+        if not ({"上装", "下装", "鞋"}.issubset(cats)
+                or {"连衣裙", "鞋"}.issubset(cats)
+                or {"套装", "鞋"}.issubset(cats)):
+            return False
+        if any(f.is_outer for f in facts) and not any(f.is_inner for f in facts):
+            return False
+        min_cats = [f.min_cat for f in facts if f.min_cat]
+        return len(min_cats) == len(set(min_cats))
+
+    def _climate_alert(self, ctx: RecommendContext, capacity: float) -> dict | None:
+        """极端寒冷且衣橱确实挡不住时才给前端硬信号（默认阈值 8℃ 且 <0℃）。"""
+        snap = self._climate_of(ctx)
+        if not snap:
+            return None
+        temp = climate._num(getattr(ctx, "weather_temp", None))
+        if temp is None or temp >= climate.ALERT_TEMP_CEIL:
+            return None
+        _, need_truth, delta = self._effective_need(temp, snap)
+        gap = round(need_truth - capacity, 1)
+        if gap < climate.ALERT_GAP:
+            return None
+        city = str(snap.get("city") or "当前目的地")
+        need_s = f"{need_truth:g}"
+        cap_s = f"{capacity:g}"
+        return {
+            "city": city,
+            "temp": temp,
+            "apparent_temp": snap.get("apparent_temp"),
+            "delta": delta,
+            "need_truth": need_truth,
+            "max_capacity": round(capacity, 1),
+            "gap": gap,
+            "message": (f"{city}体感需求约{need_s}℃，你的衣橱最多约{cap_s}℃保暖，"
+                        f"现有衣物挡不住严寒，建议到当地补一件特厚防风羽绒服。"),
+        }
+
+    @staticmethod
+    def _with_climate_alert(result: dict, alert: dict | None) -> dict:
+        if alert:
+            result["climate_alert"] = alert
+        return result
 
     @staticmethod
     def _feel_label(total: float) -> str:
