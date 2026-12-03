@@ -68,6 +68,10 @@ class User(Base):
     # 由反馈递进更新并带时间衰减；chat.py / feedback.py 依赖此字段。
     profile_prefs = Column(JSON, default=dict)
 
+    # 阶段 4（2026-12-02）：衣橱目标，决定购前评估 category_saturation
+    # 的 pressure 分档倍率。code 见 app/wardrobe_goals.py；老库默认 balanced。
+    wardrobe_goal = Column(String, default="balanced")
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -97,6 +101,13 @@ class ClothingItem(Base):
 
     image_url = Column(String, default="")
     tags = Column(JSON, default=list)
+
+    # 阶段 3（2026-12-02）：结构化穿着状态/频次。
+    # status: ok=可穿 / wash=清洗中 / off=暂不可穿（沿用前端既有 code，不另造枚举）
+    # last_worn: ISO 日期字符串 YYYY-MM-DD，空串表示从未记录
+    status = Column(String, default="ok")
+    wear_count = Column(Integer, default=0)
+    last_worn = Column(String, default="")
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -254,6 +265,9 @@ def _ensure_user_columns():
         "username": "VARCHAR",
         "password_hash": "VARCHAR",
         "profile_prefs": "JSON",
+        # 阶段 4：老账号也必须有目标字段；显式给默认值，避免 NULL 在响应里
+        # 变成 null 让前端误以为用户设置了「未知目标」。
+        "wardrobe_goal": "VARCHAR DEFAULT 'balanced'",
     }
     with engine.begin() as conn:
         for name, coltype in wanted.items():
@@ -295,12 +309,77 @@ def _ensure_inspo_columns():
                 conn.execute(text(f'ALTER TABLE fashion_inspo ADD COLUMN {name} {coltype}'))
 
 
+def _ensure_clothing_columns():
+    """阶段 3 迁移：给老库 clothing_items 补 status / wear_count / last_worn。
+
+    四条硬约束（Vivian 的「一步到位」要求）：
+    1. **幂等**：SQLite 没有 ADD COLUMN IF NOT EXISTS，先 inspect 再补；重复执行不报错。
+    2. **从 tags 回填 status**：老库把「清洗中/暂不可穿」写在 tags 里（JSON 数组）。
+       必须用 Python `json.loads` 解析后比较，不能用 SQL LIKE——SQLAlchemy 的 JSON 类型
+       把中文写成 `\\u6e17\\u6d17\\u4e2d` 转义，LIKE '%清洗中%' 永远匹配不到（实测踩坑）。
+       迁移后 status 取值为 ok/wash/off，**保留 tags 原样**（不删历史，前端与购前
+       评估仍可读 tags 兼容未迁移数据）。
+    3. **只回填一次**：用 `schema_migrations` 标记表记录，防止用户后来主动改回 ok
+       时被旧 tags 反复覆盖。标记表缺失时补做一次回填，兼容「列已加但回填没做」的库。
+    4. **不猜历史穿着数据**：wear_count 默认 0、last_worn 默认空串，不做伪精确回填。
+    """
+    import json
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    if "clothing_items" not in inspector.get_table_names():
+        return
+    existing = {c["name"] for c in inspector.get_columns("clothing_items")}
+    with engine.begin() as conn:
+        if "status" not in existing:
+            conn.execute(text("ALTER TABLE clothing_items ADD COLUMN status VARCHAR DEFAULT 'ok'"))
+        if "wear_count" not in existing:
+            conn.execute(text("ALTER TABLE clothing_items ADD COLUMN wear_count INTEGER DEFAULT 0"))
+        if "last_worn" not in existing:
+            conn.execute(text("ALTER TABLE clothing_items ADD COLUMN last_worn VARCHAR DEFAULT ''"))
+
+        # 标记表：精确一次回填，且能补做「列已存在但回填未执行」的历史遗留
+        conn.execute(text(
+            "CREATE TABLE IF NOT EXISTS schema_migrations "
+            "(name VARCHAR PRIMARY KEY, applied_at DATETIME)"
+        ))
+        done = conn.execute(text(
+            "SELECT 1 FROM schema_migrations WHERE name='clothing_status_backfill_v1'"
+        )).fetchone()
+        if done:
+            return
+
+        rows = conn.execute(text("SELECT item_id, tags, status FROM clothing_items")).fetchall()
+        for item_id, tags_raw, status in rows:
+            if status and status != "ok":
+                continue  # 用户已确认过状态，不覆盖
+            try:
+                parsed = json.loads(tags_raw or "[]")
+                tags = [str(x) for x in parsed] if isinstance(parsed, list) else []
+            except (TypeError, ValueError):
+                tags = []
+            new_status = None
+            if "清洗中" in tags:
+                new_status = "wash"
+            elif "暂不可穿" in tags:
+                new_status = "off"
+            if new_status:
+                conn.execute(text(
+                    "UPDATE clothing_items SET status=:s WHERE item_id=:i"
+                ), {"s": new_status, "i": item_id})
+        conn.execute(text(
+            "INSERT INTO schema_migrations (name, applied_at) "
+            "VALUES ('clothing_status_backfill_v1', CURRENT_TIMESTAMP)"
+        ))
+
+
 def init_db():
     """启动时建表，并补齐历史库缺失的新列。"""
     Base.metadata.create_all(bind=engine)
     _ensure_user_columns()
     _ensure_session_columns()
     _ensure_inspo_columns()
+    _ensure_clothing_columns()
 
 # ---------- 轻量 schema 迁移（2.3 新增 evidence 列） ----------
 def _ensure_columns() -> None:

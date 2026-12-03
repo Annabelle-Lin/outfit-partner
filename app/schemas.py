@@ -3,10 +3,15 @@
 
 所有 API 出入结构都在这里定义，与数据库模型解耦。
 """
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.wardrobe_goals import normalize_wardrobe_goal
+
+# 阶段 3：穿着状态枚举（与前端 gStatus 既有 code 对齐，不另造枚举）
+CLOTHING_STATUSES = ("ok", "wash", "off")
 
 
 # ---------- 通用 ----------
@@ -55,6 +60,14 @@ class UserResponse(BaseModel):
     styles: list[str] = Field(default_factory=list)
     body: BodyInfo
     preferences: Preferences
+    # 阶段 4：衣橱目标（balanced/capsule/commute/collect）。老记录无此字段时
+    # 给默认值，前端不必为 null 再写一套兜底。
+    wardrobe_goal: str = "balanced"
+
+    @field_validator("wardrobe_goal")
+    @classmethod
+    def _goal_code(cls, v: str) -> str:
+        return normalize_wardrobe_goal(v) or "balanced"
 
 
 class UpdateBodyRequest(BaseModel):
@@ -86,9 +99,53 @@ class UserProfileUpdate(BaseModel):
     styles: list[str] | None = None
     body: BodyInfo | None = None
     preferences: PreferencesUpdate | None = None
+    # 阶段 4：衣橱目标。空串 / 未知值按「本次不改」处理，不硬 422。
+    wardrobe_goal: str | None = None
+
+    @field_validator("wardrobe_goal")
+    @classmethod
+    def _goal_update(cls, v: str | None) -> str | None:
+        return normalize_wardrobe_goal(v) or None
 
 
 # ---------- 衣物 ----------
+def norm_clothing_status(v: Any) -> str | None:
+    """穿着状态温和归一：未知/空值回落 ok，不硬 422。"""
+    if v is None:
+        return None
+    text = str(v).strip().lower()
+    if text in CLOTHING_STATUSES:
+        return text
+    alias = {"可穿": "ok", "清洗中": "wash", "暂不可穿": "off",
+             "washing": "wash", "unavailable": "off"}
+    return alias.get(str(v).strip(), "ok")
+
+
+def norm_wear_count(v: Any) -> int | None:
+    """穿着次数：非负整数；非法值回落 0，不硬 422。"""
+    if v is None:
+        return None
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, n)
+
+
+def norm_last_worn(v: Any) -> str | None:
+    """上次穿着日期：只接受 YYYY-MM-DD；非法值按未记录处理。"""
+    if v is None:
+        return None
+    text = str(v).strip()
+    if not text:
+        return ""
+    try:
+        date.fromisoformat(text)
+        return text
+    except ValueError:
+        return ""
+
+
 class ClothingItemCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
     category: str
@@ -105,6 +162,25 @@ class ClothingItemCreate(BaseModel):
     formality_level: int = 3
     image_url: str = ""
     tags: list[str] = Field(default_factory=list)
+    # 阶段 3：结构化穿着状态/频次（前端可继续双写 tags，后端以本字段为准）
+    status: str = "ok"
+    wear_count: int = 0
+    last_worn: str = ""
+
+    @field_validator("status")
+    @classmethod
+    def _status(cls, v):
+        return norm_clothing_status(v) or "ok"
+
+    @field_validator("wear_count")
+    @classmethod
+    def _wear(cls, v):
+        return norm_wear_count(v) if v is not None else 0
+
+    @field_validator("last_worn")
+    @classmethod
+    def _worn(cls, v):
+        return norm_last_worn(v) or ""
 
 
 class ClothingItemUpdate(BaseModel):
@@ -123,6 +199,24 @@ class ClothingItemUpdate(BaseModel):
     formality_level: int | None = None
     image_url: str | None = None
     tags: list[str] | None = None
+    status: str | None = None
+    wear_count: int | None = None
+    last_worn: str | None = None
+
+    @field_validator("status")
+    @classmethod
+    def _status(cls, v):
+        return norm_clothing_status(v)
+
+    @field_validator("wear_count")
+    @classmethod
+    def _wear(cls, v):
+        return norm_wear_count(v) if v is not None else None
+
+    @field_validator("last_worn")
+    @classmethod
+    def _worn(cls, v):
+        return norm_last_worn(v)
 
 
 class ClothingItemResponse(ClothingItemCreate):
@@ -278,6 +372,8 @@ class TargetItem(BaseModel):
     @field_validator("sub_category")
     @classmethod
     def _sub_len(cls, v: str) -> str:
+        # 「不确定」（SUB_UNKNOWN 哨兵）原样放行：它是用户明确选择的
+        # 「其他 / 不确定」，不是空值，不能被当成未填而触发伪精确推断。
         return (v or "").strip()[:40]
 
 
@@ -288,6 +384,31 @@ class PurchaseEvaluateRequest(BaseModel):
     season: str = ""
     temperature: float | None = None
     city: str = ""
+    # 2026-12-02 阶段 1：用户主动填写的「仍值得买的理由」结构化标签
+    # （特别喜欢 / 替换旧款 / 明确场景：婚礼·面试·旅行）。
+    # R7 硬约束：仅回显展示，绝不进入 purchase_value.level 的计算，
+    # 也不得作为 R4–R6 的输入，避免系统替用户判审美、或编造理由。
+    user_reasons: list[str] = Field(default_factory=list)
+    # 阶段 4：可只用于本次评估的衣橱目标；不传则跟随用户资料里的设置。
+    # 只影响 category_saturation.pressure 的分档倍率，不改判重/R 规则。
+    wardrobe_goal: str | None = None
+
+    @field_validator("wardrobe_goal")
+    @classmethod
+    def _goal_override(cls, v: str | None) -> str | None:
+        return normalize_wardrobe_goal(v) or None
+
+    @field_validator("user_reasons")
+    @classmethod
+    def _reasons_sanitize(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for s in (v or []):
+            text = str(s or "").strip()[:20]
+            if text and text not in out:
+                out.append(text)
+            if len(out) >= 5:
+                break
+        return out
 
     @field_validator("temperature")
     @classmethod

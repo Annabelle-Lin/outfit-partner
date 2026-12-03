@@ -2207,6 +2207,14 @@ h1.page-title{font-size:37px}
               <label>品类 <span class="req">*</span></label>
               <select class="select" id="eval-cat"><option value="">请选择</option></select>
             </div>
+            <!-- 2026-12-02 阶段 0：购前评估二级品类联动。此前本表单只有一级下拉，
+                 sub_category 完全来自图片识别且用户无法修改（F1）。新控件一律用 class
+                 定位、不新增静态 id，避免触碰前端契约基线。 -->
+            <div class="field eval-sub-field">
+              <label>二级品类 <span class="opt">选填，能显著提高重复度判定精度</span></label>
+              <select class="select eval-sub-select"></select>
+              <div class="hint eval-sub-stock" style="margin-top:4px">选择品类后即时显示衣橱存量</div>
+            </div>
             <div class="field">
               <label>主颜色</label>
               <div class="color-row" id="eval-color"></div>
@@ -2231,6 +2239,30 @@ h1.page-title{font-size:37px}
                 <input class="input" id="eval-city" placeholder="或填写城市取实时天气，如 上海" style="flex:1" />
               </div>
               <div class="hint" id="eval-temp-note" style="margin-top:4px">气温会影响冷热判断与厚薄匹配，不填时结果里会标注估算来源</div>
+            </div>
+            <!-- 2026-12-02 阶段 4：衣橱目标只决定「品类饱和度」的分档倍率，
+                 不改判重阈值。这里改只影响本次评估；长期设置走「编辑资料」。
+                 class 定位，不新增静态 id，保持前端契约基线不变。 -->
+            <div class="field eval-goal-field">
+              <label>衣橱目标 <span class="opt">影响「品类饱和」口径，不改重复度</span></label>
+              <select class="select eval-goal-select">
+                <option value="balanced">通用平衡</option>
+                <option value="capsule">胶囊衣橱</option>
+                <option value="commute">通勤优先</option>
+                <option value="collect">收藏多样</option>
+              </select>
+              <div class="hint eval-goal-hint" style="margin-top:4px">默认跟随你的资料设置；这里改只用于本次评估</div>
+            </div>
+            <!-- 2026-12-02 阶段 1：用户主动填写的购买理由，仅回显展示，
+                 后端 R7 硬约束禁止用它抬升结论。 -->
+            <div class="field">
+              <label>仍值得买的理由 <span class="opt">可选，仅展示，不影响系统结论</span></label>
+              <div class="style-grid eval-reasons">
+                <div class="chip" data-v="特别喜欢" onclick="this.classList.toggle('on')">特别喜欢</div>
+                <div class="chip" data-v="替换旧款" onclick="this.classList.toggle('on')">替换旧款</div>
+                <div class="chip" data-v="明确场景" onclick="this.classList.toggle('on')">明确场景</div>
+              </div>
+              <div class="hint" style="margin-top:4px">如婚礼、面试、旅行等明确场景；系统不会据此替你判断值不值得买</div>
             </div>
             <button class="btn btn-primary" style="width:100%" onclick="runEval()">开始评估</button>
           </div>
@@ -2433,6 +2465,17 @@ h1.page-title{font-size:37px}
         <div class="seg-option" data-v="off" onclick="pickSeg('gstatus','off')">暂不可穿</div>
       </div>
     </div>
+    <!-- 阶段 3：穿着频次与上次穿着（无静态 id，class 定位，护契约基线） -->
+    <div class="field" style="display:flex;gap:10px">
+      <div style="flex:1">
+        <label>穿着次数</label>
+        <input class="input g-wear-count" type="number" min="0" step="1" value="0" placeholder="可选，默认 0" />
+      </div>
+      <div style="flex:1">
+        <label>上次穿着</label>
+        <input class="input g-last-worn" type="date" value="" />
+      </div>
+    </div>
     <div class="field">
       <label>备注</label>
       <textarea class="textarea" id="g-notes" placeholder="可选"></textarea>
@@ -2537,6 +2580,18 @@ h1.page-title{font-size:37px}
         <div class="chip" data-v="街头" onclick="this.classList.toggle('on')">街头</div>
         <div class="chip" data-v="正式" onclick="this.classList.toggle('on')">正式</div>
       </div>
+    </div>
+    <!-- 2026-12-02 阶段 4：长期衣橱目标。只影响购前评估的饱和口径，
+         class 定位、不新增静态 id。 -->
+    <div class="field pf-goal-field">
+      <label>衣橱目标 <span class="opt">决定购前评估的饱和口径</span></label>
+      <select class="select pf-goal-select">
+        <option value="balanced">通用平衡 · 少而精与多样性兼顾</option>
+        <option value="capsule">胶囊衣橱 · 对同类集中更敏感</option>
+        <option value="commute">通勤优先 · 常用单品允许一定重复</option>
+        <option value="collect">收藏多样 · 容忍更高集中</option>
+      </select>
+      <div class="hint" style="margin-top:4px">只改变「品类饱和度」的判定倍率，不改变重复度判定</div>
     </div>
     <button class="btn btn-primary" id="pf-save" style="width:100%" onclick="saveProfile()">保存</button>
   </div>
@@ -2782,6 +2837,8 @@ function showView(name){
   if(name==='history'){ renderHistory(); }
   if(name==='home'){ renderOutfits(); }
   if(name==='eval' && typeof _resetEvalImage === 'function'){ _resetEvalImage(); }
+  // 阶段4：进入购前评估时拉取资料里的长期衣橱目标，作为本次默认口径
+  if(name==='eval' && typeof _loadEvalGoal === 'function'){ _loadEvalGoal(); }
   if(name==='me' && typeof _loadMeStats === 'function'){ _loadMeStats(); }
 }
 
@@ -3159,7 +3216,7 @@ function renderGarments(){
       <div class="garment-body">
         <div class="garment-name">${g.name}</div>
         <div class="garment-meta">
-          <span class="tag">${g.color}</span><span class="tag">${g.season}</span><span class="tag">${((g.occasions && g.occasions.length) ? g.occasions.join(' / ') : g.occasion) || '日常'}</span>${g.fabric?`<span class="tag">${g.fabric}</span>`:''}
+          <span class="tag">${g.color}</span><span class="tag">${g.season}</span><span class="tag">${((g.occasions && g.occasions.length) ? g.occasions.join(' / ') : g.occasion) || '日常'}</span>${g.fabric?`<span class="tag">${g.fabric}</span>`:''}${g.wearCount?`<span class="tag">穿过 ${g.wearCount} 次</span>`:''}${g.lastWorn?`<span class="tag">上次 ${g.lastWorn}</span>`:''}
         </div>
         <div class="garment-foot">
           <button class="gfoot-btn" onclick="editGarment('${g.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑</button>
@@ -3192,8 +3249,9 @@ function cycleStatus(id){
   const next = order[(order.indexOf(g.status)+1)%order.length];
   const oldTags = (g._raw && g._raw.tags) || [];
 
+  // 阶段 3：status 结构化字段为准，tags 同步双写兼容旧口径
   _api('/api/v1/clothing/' + encodeURIComponent(g._raw ? g._raw.item_id : id),
-       _json({ tags: _statusToTags(next, oldTags) }, 'PUT')).then(function(r){
+       _json({ status: next, tags: _statusToTags(next, oldTags) }, 'PUT')).then(function(r){
     if (!r || r.code !== 0){ toast((r && r.msg) || '状态更新失败'); return; }
     g.status = next;
     renderGarments();
@@ -3259,6 +3317,8 @@ function openGarmentModal(){
   $('#g-notes').value='';
   gColor='白'; gStatus='ok'; renderColorPicker('g-color', gColor, setGarmentColor);
   $('#g-status').querySelectorAll('.seg-option').forEach(o=>o.classList.toggle('on', o.dataset.v==='ok'));
+  const wc0 = document.querySelector('.g-wear-count'); if (wc0) wc0.value = '0';
+  const lw0 = document.querySelector('.g-last-worn'); if (lw0) lw0.value = '';
   // 重置图片状态
   G_EDIT_ID = ''; G_IMAGE_URL = ''; G_UPLOADING = false;
   const f0 = document.getElementById('g-file'); if (f0) f0.value = '';
@@ -3290,6 +3350,8 @@ function editGarment(id){
   gColor=g.color; gStatus=g.status;
   renderColorPicker('g-color', gColor, setGarmentColor);
   $('#g-status').querySelectorAll('.seg-option').forEach(o=>o.classList.toggle('on', o.dataset.v===g.status));
+  const wc1 = document.querySelector('.g-wear-count'); if (wc1) wc1.value = String(g.wearCount || 0);
+  const lw1 = document.querySelector('.g-last-worn'); if (lw1) lw1.value = g.lastWorn || '';
   // 回填已有图片，并记住 item_id 以便走更新接口
   G_EDIT_ID = g.id; G_UPLOADING = false;
   G_IMAGE_URL = (g._raw && g._raw.image_url) || g.image_url || '';
@@ -3551,7 +3613,12 @@ function _fillGarmentSubSelect(keep){
 }
 function onGarmentCatChange(){ _fillGarmentSubSelect(''); }
 
-/* 购前评估的品类下拉：与衣橱同源的 7 大品类 */
+/* 购前评估的品类下拉：与衣橱同源的 7 大品类。
+   2026-12-02 阶段 0（F1 纠正）：此前购前评估只有一级下拉，sub_category
+   全靠图片识别且用户无法修改。这里补上联动二级下拉 + 「其他/不确定」哨兵
+   + 选中后即时显示衣橱存量。全部用 class 定位，不新增静态 id。 */
+const EVAL_SUB_UNKNOWN = '不确定';  /* 与后端 garment_profile.SUB_UNKNOWN 一致 */
+
 function _fillEvalCatSelect(){
   const sel = document.getElementById('eval-cat');
   if (!sel) return;
@@ -3563,7 +3630,73 @@ function _fillEvalCatSelect(){
     sel.appendChild(o);
   });
   sel.value = (keep && BIG_CATS.indexOf(keep) >= 0) ? keep : '';
+  if (!sel.dataset.subLinked){
+    sel.dataset.subLinked = '1';
+    sel.addEventListener('change', function(){ _fillEvalSubSelect(''); });
+  }
+  _fillEvalSubSelect('');
 }
+
+function _fillEvalSubSelect(keep){
+  const catEl = document.getElementById('eval-cat');
+  const subEl = document.querySelector('.eval-sub-select');
+  const hintEl = document.querySelector('.eval-sub-stock');
+  if (!subEl) return;
+  const cat = catEl ? catEl.value : '';
+  const subs = cat ? (CATEGORY_TREE[cat] || []) : [];
+  subEl.innerHTML = '';
+  if (!cat){
+    subEl.innerHTML = '<option value="">请先选择品类</option>';
+    subEl.value = '';
+    if (hintEl) hintEl.textContent = '选择品类后即时显示衣橱存量';
+    return;
+  }
+  subs.forEach(function(s){
+    const o = document.createElement('option');
+    o.value = s; o.textContent = s;
+    subEl.appendChild(o);
+  });
+  // 「其他 / 不确定」：识别不准也不阻塞评估，且绝不伪精确推断二级品类
+  const unk = document.createElement('option');
+  unk.value = EVAL_SUB_UNKNOWN; unk.textContent = '其他 / 不确定';
+  subEl.appendChild(unk);
+  // 默认落在哨兵，避免用户没留意就提交一个从未确认过的具体款型
+  const want = (keep && (subs.indexOf(keep) >= 0 || keep === EVAL_SUB_UNKNOWN))
+    ? keep : EVAL_SUB_UNKNOWN;
+  subEl.value = want;
+  if (!subEl.dataset.stockLinked){
+    subEl.dataset.stockLinked = '1';
+    subEl.addEventListener('change', _updateEvalSubStock);
+  }
+  _updateEvalSubStock();
+}
+
+function _evalSubValue(){
+  const el = document.querySelector('.eval-sub-select');
+  return el ? (el.value || EVAL_SUB_UNKNOWN) : EVAL_SUB_UNKNOWN;
+}
+
+function _updateEvalSubStock(){
+  const catEl = document.getElementById('eval-cat');
+  const hintEl = document.querySelector('.eval-sub-stock');
+  if (!hintEl) return;
+  const cat = catEl ? catEl.value : '';
+  if (!cat){ hintEl.textContent = '选择品类后即时显示衣橱存量'; return; }
+  const sub = _evalSubValue();
+  const list = (typeof garments !== 'undefined' && Array.isArray(garments)) ? garments : [];
+  const target = normCat(cat);
+  const sameCat = list.filter(function(g){ return normCat(g.category || '') === target; });
+  const wearable = sameCat.filter(function(g){ return (g.status || 'ok') === 'ok'; });
+  let text = '已有：' + cat + ' ' + sameCat.length + ' 件（可穿 ' + wearable.length + ' 件）';
+  if (sub !== EVAL_SUB_UNKNOWN){
+    const sameSub = sameCat.filter(function(g){ return normSub(g.category, g.sub_category) === sub; });
+    text += '，其中' + sub + ' ' + sameSub.length + ' 件';
+  } else {
+    text += '；二级品类未确认，将只按一级品类评估';
+  }
+  hintEl.textContent = text;
+}
+function onEvalSubChange(){ _updateEvalSubStock(); }
 const G_SEASON_MAP = { '春秋':'春秋','夏':'夏','冬':'冬','四季':'四季','春夏':'春秋','秋冬':'冬' };
 
 /* 适用场合多选：从 chip 组读取 / 回填 */
@@ -3607,6 +3740,11 @@ function saveGarment(){
   const note = $('#g-notes').value.trim();
   if (note) tags.push(NOTE_PREFIX + note);
 
+  const wearInput = document.querySelector('.g-wear-count');
+  const wornInput = document.querySelector('.g-last-worn');
+  const wearCount = Math.max(0, parseInt((wearInput && wearInput.value) || '0', 10) || 0);
+  const lastWorn = (wornInput && /^\d{4}-\d{2}-\d{2}$/.test(wornInput.value)) ? wornInput.value : '';
+
   const payload = {
     name: name || cat,
     category: cat,
@@ -3617,7 +3755,11 @@ function saveGarment(){
     fabric: $('#g-fabric').value.trim(),
     occasion: occasions,
     image_url: G_IMAGE_URL || '',
-    tags: tags
+    tags: tags,
+    // 阶段 3：结构化字段为准；tags 同步双写以兼容未迁移的旧后端
+    status: gStatus,
+    wear_count: wearCount,
+    last_worn: lastWorn
   };
 
   const editing = !!G_EDIT_ID;
@@ -3777,7 +3919,21 @@ function _fillEvalFromAnalysis(d){
     const sel = document.getElementById('eval-cat');
     if (Array.prototype.some.call(sel.options, function(o){ return o.value === cat; })){
       sel.value = cat; filled.push('品类');
+      _fillEvalSubSelect('');  // 一级品类变了，二级选项要跟着重建
     }
+  }
+  // 2026-12-02 阶段 0（F3）：识别结果 → 二级品类回填。
+  // 识别出的具体款型不在当前一级品类枚举里（或没识别出来）时，
+  // 一律落到「其他 / 不确定」哨兵，绝不阻塞评估、也绝不伪精确。
+  const subSel = document.querySelector('.eval-sub-select');
+  if (subSel){
+    const subs = CATEGORY_TREE[cat] || [];
+    const rawSub = String(attrs.sub_category || '').trim();
+    const mapped = rawSub ? (SUB_ALIAS[rawSub] || rawSub) : '';
+    const pick = (mapped && subs.indexOf(mapped) >= 0) ? mapped : EVAL_SUB_UNKNOWN;
+    subSel.value = pick;
+    if (pick !== EVAL_SUB_UNKNOWN) filled.push('二级品类');
+    _updateEvalSubStock();
   }
   if (attrs.color && Object.prototype.hasOwnProperty.call(COLOR_MAP, attrs.color)){
     evalColor = attrs.color;
@@ -3882,6 +4038,29 @@ function clearEval(){
 /* 前端展示品类 → 后端枚举（clothing_meta.json） */
 const EVAL_CAT_MAP = { '上衣':'上装', '下装':'下装', '连衣装':'连衣裙', '套装':'套装', '外套':'外套', '鞋':'鞋', '配饰':'配饰' };
 let EVAL_LAST = null;
+/* 阶段4：资料里的长期目标，仅用来判断本次是否真的覆盖了口径。 */
+let EVAL_GOAL_PROFILE = '';
+const EVAL_GOAL_TXT = {
+  balanced:'通用平衡', capsule:'胶囊衣橱', commute:'通勤优先', collect:'收藏多样'
+};
+
+/* 进入购前评估页时同步资料里的目标；后端不可达就保留默认「通用平衡」。 */
+async function _loadEvalGoal(){
+  const sel = document.querySelector('.eval-goal-select');
+  if (!sel) return;
+  const uid = W_USER_ID || localStorage.getItem('wardrobe_uid');
+  if (!uid) return;
+  try {
+    const r = await _api('/api/v1/user/profile?user_id=' + encodeURIComponent(uid));
+    if (!r || r.code !== 0) return;
+    const goal = (r.data && r.data.wardrobe_goal) || 'balanced';
+    EVAL_GOAL_PROFILE = goal;
+    if (sel.querySelector('option[value="' + goal + '"]')) sel.value = goal;
+    const hint = document.querySelector('.eval-goal-hint');
+    if (hint) hint.textContent = '当前目标：' + (EVAL_GOAL_TXT[goal] || '通用平衡')
+      + '（来自资料）；这里改只用于本次评估';
+  } catch (e) { /* 后端不可达时静默保留默认值 */ }
+}
 
 async function runEval(){
   const cat = $('#eval-cat').value;
@@ -3893,12 +4072,13 @@ async function runEval(){
 
   const targetCategory = EVAL_CAT_MAP[cat] || cat;
   const analyzedAttrs = (EVAL_ANALYZED && EVAL_ANALYZED.attrs) || {};
-  // 用户可以推翻自动预填的品类；此时不能再提交旧图片的二级品类。
-  const categoryStillMatches = !analyzedAttrs.category || analyzedAttrs.category === targetCategory;
+  // 2026-12-02 阶段 0：二级品类以用户在下拉里确认的值为准，识别结果只做预填。
+  // 改一级品类时 _fillEvalSubSelect 已把二级重置为「其他/不确定」哨兵，
+  // 因此不会再出现「旧图片的二级品类被提交到新一级品类」的错配。
   const target = {
     name: ($('#eval-name').value || '').trim() || (cat + '·待定'),
     category: targetCategory,
-    sub_category: categoryStillMatches ? (analyzedAttrs.sub_category || '') : '',
+    sub_category: _evalSubValue(),
     color: (typeof evalColor === 'string' ? evalColor : ''),
     style: analyzedAttrs.style || '',
     fabric: analyzedAttrs.fabric || '',
@@ -3920,17 +4100,29 @@ async function runEval(){
     return;
   }
 
+  // 阶段4：只有用户真的改了目标才随请求下发；否则后端读取资料里的长期设置。
+  const goalSel = document.querySelector('.eval-goal-select');
+  const goalNow = goalSel && goalSel.value ? goalSel.value : '';
+  const payload = {
+    user_id: W_USER_ID,
+    target_item: target,
+    season: ($('#eval-season') && $('#eval-season').value) || '',
+    temperature: tempValue,
+    city: ($('#eval-city') && $('#eval-city').value || '').trim(),
+    // 仅回显的用户理由，后端 R7 明确规定不得用它抬升结论
+    user_reasons: (function(){
+      const out = [];
+      document.querySelectorAll('.eval-reasons .chip.on').forEach(function(c){ out.push(c.dataset.v); });
+      return out;
+    })()
+  };
+  if (goalNow && goalNow !== EVAL_GOAL_PROFILE) payload.wardrobe_goal = goalNow;
+
   try {
     const r = await fetch(API_BASE + '/api/v1/purchase/evaluate', {
       method:'POST',
       headers: _authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        user_id: W_USER_ID,
-        target_item: target,
-        season: ($('#eval-season') && $('#eval-season').value) || '',
-        temperature: tempValue,
-        city: ($('#eval-city') && $('#eval-city').value || '').trim()
-      })
+      body: JSON.stringify(payload)
     });
     const d = await r.json();
     if (!r.ok || d.code !== 0) throw new Error(d.detail || d.msg || ('HTTP ' + r.status));
@@ -3939,6 +4131,109 @@ async function runEval(){
   } catch (e) {
     res.innerHTML = '<div class="hint" style="padding:16px 0">评估失败：' + _esc(e.message || '网络错误') + '</div>';
   }
+}
+
+/* 2026-12-02 阶段 1：四类新字段的可解释展示。
+   旧评估记录没有这些字段，全部 || 兜底：缺字段时整块不渲染、不报错。
+   「可搭 X 万套」已从主展示降级为 <details> 内的内部诊断。 */
+const EVAL_LEVEL_COLOR = {
+  '建议购买': '#2f7d5b', '可购买但非刚需': '#9a7b2f',
+  '谨慎购买': '#b5651d', '不建议购买': '#b23b3b'
+};
+const EVAL_PRESSURE_LABEL = {
+  high:'偏高', medium:'中等', low:'低', unknown:'样本不足'
+};
+function _evalPressureLabel(p){ return EVAL_PRESSURE_LABEL[p] || '未知'; }
+
+function _evalNewFieldsHtml(r){
+  const pv = r.purchase_value || null;
+  const sat = r.category_saturation || null;
+  const fd = r.functional_coverage_delta || null;
+  const hasStructure = (typeof r.new_outfit_core_count !== 'undefined')
+                    || r.new_outfit_core_not_applicable === true;
+  if (!pv && !sat && !fd && !hasStructure) return '';
+  let h = '<div class="hint" style="margin-top:10px;line-height:1.9">';
+  if (sat){
+    const l2 = sat.level2
+      ? ('其中 ' + _esc(String(sat.level2)) + ' ' + (sat.level2_total || 0) + ' 件'
+         + (typeof sat.level2_share === 'number'
+            ? '（占该一级品类 ' + Math.round(sat.level2_share * 100) + '%）' : ''))
+      : '二级品类未确认，只按一级品类统计';
+    let s = '品类饱和度：' + _esc(String(sat.level1 || '')) + ' ' + (sat.level1_total || 0)
+          + ' 件；' + l2 + '；库存压力 ' + _esc(_evalPressureLabel(sat.pressure))
+          + (typeof sat.pressure_ratio === 'number'
+             ? '（为自身中位占比的 ' + sat.pressure_ratio + '×）' : '')
+          + '；可穿 ' + (sat.wearable_count || 0) + ' 件';
+    // 阶段4：把本次采用的饱和口径写出来；旧记录无 goal 字段时不显示这一句。
+    if (sat.goal_label){
+      s += '；饱和口径：' + _esc(sat.goal_label)
+        + '（' + _esc(sat.pressure_basis || '') + '）';
+    }
+    if (typeof sat.functional_peer_count === 'number'){
+      s += '；同功能 ' + sat.functional_peer_count + ' 件';
+      const ex = (sat.peer_examples || []).slice(0, 3);
+      if (ex.length) s += '（如 ' + _esc(ex.join('、')) + '）';
+    }
+    h += '<div>' + s + '</div>';
+  }
+  if (hasStructure){
+    const na = (r.new_outfit_core_not_applicable === true) || r.new_outfit_core_count === null;
+    h += '<div>穿搭结构增量：'
+      + (na ? '不适用（外套 / 鞋 / 配饰改由功能增量衡量）'
+            : (String(r.new_outfit_core_count || 0) + ' 个去重骨架'))
+      + ' <span style="opacity:.75">'
+      + _esc(r.new_outfit_core_note || '含本品的去重骨架数，仅作诊断，不代表新增价值')
+      + '</span></div>';
+  }
+  // 阶段 2：全衣橱功能库存盘点（场景/季节/正式度）。与上面的同品类功能增量
+  // 是两件事：这里看「整个衣橱在这几档各有多少件、新品落在空白还是稀缺档」。
+  // 只展示、不参与结论；旧记录无 functional_inventory 时整块不渲染。
+  const inv = r.functional_inventory || null;
+  if (inv){
+    const dims = [['occasion','场景'],['season','季节'],['formality','正式度']];
+    const parts = [];
+    dims.forEach(function(pair){
+      const d = inv[pair[0]]; if (!d) return;
+      const slots = (d.target_slots || []);
+      if (!slots.length) return;
+      const seg = slots.map(function(s){
+        const c = (d.inventory && d.inventory[s] && d.inventory[s].count) || 0;
+        let label = s + '（衣橱 ' + c + ' 件';
+        if ((d.empty_slots || []).indexOf(s) >= 0) label += ' · 空白档';
+        else if ((d.thin_slots || []).indexOf(s) >= 0) label += ' · 偏少';
+        return label + '）';
+      }).join('、');
+      parts.push(pair[1] + '：' + seg);
+    });
+    if (parts.length){
+      const flag = inv.has_blank_slot ? '；含全衣橱真空白档' :
+                   (inv.has_thin_slot ? '；含相对稀缺档' : '；均为常规档位');
+      h += '<div>功能库存（全衣橱 ' + (inv.wardrobe_size || 0) + ' 件）'
+        + (inv.sample_ok ? '' : '（样本不足，仅作参考）')
+        + '：' + _esc(parts.join('；')) + _esc(flag) + '</div>';
+    }
+  }
+  if (fd){
+    const names = { season_added:'季节', occasion_added:'场景', formality_added:'正式度',
+                     color_added:'颜色', warmth_added:'暖度' };
+    const added = Object.keys(names).filter(function(k){ return (fd[k] || []).length; })
+      .map(function(k){ return names[k] + '：' + _esc((fd[k] || []).join('、')); });
+    const conn = fd.connectable_items || {};
+    const connText = Object.keys(conn).map(function(k){
+      return k + ' ' + conn[k] + ' 件';
+    }).join('、');
+    h += '<div>功能增量：' + (added.length ? added.join('；') : '未发现新增功能覆盖')
+      + '；可连接既有骨架 ' + (fd.connectable_core_count || 0) + ' 个'
+      + (connText ? '；可搭 ' + _esc(connText) : '') + '</div>';
+  }
+  if (pv && (pv.reasons || []).length){
+    const rr = pv.reasons.map(function(x){
+      return '<span class="tag">' + _esc(x.rule_id) + '</span> ' + _esc(x.text);
+    }).join('<br>');
+    h += '<div style="margin-top:4px">判断依据：<br>' + rr + '</div>';
+  }
+  h += '</div>';
+  return h;
 }
 
 function renderEvalResult(d, catLabel){
@@ -4004,22 +4299,37 @@ function renderEvalResult(d, catLabel){
       : '暂时没有可纳入新品的合法搭配';
   }
 
+  // 2026-12-02 阶段 1：四档结论着色、四类字段展示、
+  // 「可搭 X 套」降级为可折叠的内部诊断（旧记录无 purchase_value 时回退旧展示）。
+  const pv = r.purchase_value || null;
+  const levelColor = EVAL_LEVEL_COLOR[r.suggestion_level] || 'var(--ink-2)';
+  const pressureTag = (pv && pv.signals && pv.signals.saturation)
+    ? '<span class="tag">库存压力 ' + _esc(_evalPressureLabel(pv.signals.saturation.pressure)) + '</span>'
+    : '<span class="tag">可搭 ' + (r.matchable_count || 0) + ' 套</span>';
+  const diagHtml = '<details style="margin-top:8px">'
+    + '<summary class="hint" style="cursor:pointer">内部诊断（原始组合数，不参与结论）</summary>'
+    + '<div class="hint" style="line-height:1.8;margin-top:4px">'
+    + '含新品合法组合 ' + (r.matchable_count || 0) + ' 套；衣橱原有 '
+    + (r.closet_only_count || 0) + ' 套<br>'
+    + _esc(r.matchable_count_meaning || '含目标单品的合法组合数')
+    + '</div></details>';
+
   res.innerHTML = '<div style="font-family:var(--serif);font-size:18px;font-weight:600;margin-bottom:6px">评估结论</div>'
     + '<div class="outfit-reason" style="margin-bottom:10px">'
-    + (r.suggestion_level ? '<b>' + _esc(r.suggestion_level) + '</b>：' : '')
+    + (r.suggestion_level ? '<b style="color:' + levelColor + '">' + _esc(r.suggestion_level) + '</b>：' : '')
     + _esc(verdict) + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">'
     + '<span class="tag">重复度 ' + (dup !== null ? dup + '%' : '—') + (dupLevel ? ' · ' + _esc(dupLevel) : '') + '</span>'
-    + '<span class="tag">可搭 ' + (r.matchable_count || 0) + ' 套</span>'
-    + '<span class="tag">衣橱原有 ' + (r.closet_only_count || 0) + ' 套</span>'
+    + pressureTag
     + '<span class="tag">' + _esc(tempText) + '</span>'
     + '</div>'
+    + _evalNewFieldsHtml(r)
     + '<div class="hint" style="line-height:1.8">'
     + '评估气温：' + _esc(tempText) + '（' + _esc(tempSourceLabel) + '）<br>'
-    + '重复度口径：Jaccard 相似度，' + _esc(nearestLine) + '<br>'
-    + '组合数口径：' + _esc(r.matchable_count_meaning || '含目标单品的合法搭配套数') + '<br>'
+    + '重复度口径：分层加权判重，' + _esc(nearestLine) + '<br>'
     + _esc(gapLine)
     + '</div>'
+    + diagHtml
     + checkBlock
     + (matches.length
         ? '<div style="font-size:13px;font-weight:600;color:var(--ink-3);margin:14px 0 8px">含新品的整套搭配</div>' + rows
@@ -4206,6 +4516,19 @@ function _reloadEvalParams(target, record){
     cat.value = back[t.category] || t.category;
     cat.dispatchEvent(new Event('change'));
   }
+  // 2026-12-02 阶段 0：历史评估的二级品类也要回填，否则回放后
+  // 悄悄变成「其他/不确定」，重新评估的结论与原记录不一致。
+  const subSel = document.querySelector('.eval-sub-select');
+  if (subSel){
+    const subs = CATEGORY_TREE[cat ? cat.value : ''] || [];
+    const s = String(t.sub_category || '').trim();
+    subSel.value = (s && (subs.indexOf(s) >= 0 || s === EVAL_SUB_UNKNOWN)) ? s : EVAL_SUB_UNKNOWN;
+    _updateEvalSubStock();
+  }
+  document.querySelectorAll('.eval-reasons .chip').forEach(function(c){
+    const ur = (res.purchase_value && res.purchase_value.user_reasons) || [];
+    c.classList.toggle('on', ur.indexOf(c.dataset.v) >= 0);
+  });
   const color = document.getElementById('eval-color');
   if (color && t.color) color.value = t.color;
   document.querySelectorAll('#eval-occasion .chip').forEach(function(c){
@@ -4256,21 +4579,35 @@ function _evalDetailHtml(r, t){
   }).join('');
   const gap = r.wardrobe_gap || [];
 
+  // 2026-12-02 阶段 1：历史详情同样读新字段，全部 || 兜底旧记录
+  const pv = r.purchase_value || null;
+  const levelColor = EVAL_LEVEL_COLOR[r.suggestion_level] || 'var(--ink-2)';
+  const pressureTag = (pv && pv.signals && pv.signals.saturation)
+    ? '<span class="tag">库存压力 ' + _esc(_evalPressureLabel(pv.signals.saturation.pressure)) + '</span>'
+    : '<span class="tag">可搭 ' + (r.matchable_count || 0) + ' 套</span>';
+  const diagHtml = '<details style="margin-top:8px">'
+    + '<summary class="hint" style="cursor:pointer">内部诊断（原始组合数，不参与结论）</summary>'
+    + '<div class="hint" style="line-height:1.8;margin-top:4px">'
+    + '含新品合法组合 ' + (r.matchable_count || 0) + ' 套；衣橱原有 '
+    + (r.closet_only_count || 0) + ' 套<br>'
+    + _esc(r.matchable_count_meaning || '含目标单品的合法组合数')
+    + '</div></details>';
+
   return '<div class="outfit-reason" style="margin-bottom:10px">'
-    + (r.suggestion_level ? '<b>' + _esc(r.suggestion_level) + '</b>：' : '')
+    + (r.suggestion_level ? '<b style="color:' + levelColor + '">' + _esc(r.suggestion_level) + '</b>：' : '')
     + _esc(r.suggestion || '（无结论文案）') + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">'
     + '<span class="tag">重复度 ' + (dup !== null ? dup + '%' : '—') + (dupLevel ? ' · ' + _esc(dupLevel) : '') + '</span>'
-    + '<span class="tag">可搭 ' + (r.matchable_count || 0) + ' 套</span>'
-    + '<span class="tag">衣橱原有 ' + (r.closet_only_count || 0) + ' 套</span>'
+    + pressureTag
     + '<span class="tag">' + _esc(tempText) + '</span>'
     + '</div>'
+    + _evalNewFieldsHtml(r)
     + '<div class="hint" style="line-height:1.8">'
     + '评估气温：' + _esc(tempText) + '（' + _esc(srcText) + '）<br>'
-    + '重复度口径：Jaccard 相似度，' + nearestText + '<br>'
-    + '组合数口径：' + _esc(r.matchable_count_meaning || '含目标单品的合法搭配套数') + '<br>'
+    + '重复度口径：分层加权判重，' + nearestText + '<br>'
     + (gap.length ? '衣橱缺少：' + _esc(gap.join('、')) : '衣橱基础品类齐全')
     + '</div>'
+    + diagHtml
     + checkHtml
     + (rows ? '<div style="font-size:13px;font-weight:600;color:var(--ink-3);margin:14px 0 8px">含新品的整套搭配（前 ' + matches.length + ' 套）</div>' + rows
             : '<div class="hint" style="margin-top:12px">没有找到包含这件新品的合法搭配</div>');
@@ -4503,10 +4840,16 @@ async function renderHistory(){
       const res = it.result || {};
       const title = '购前评估 · ' + (t.name || '未命名单品');
       let meta = _fmtTime(it.created_at);
-      // 语义修正：matchable 是「套搭配」，不是「件单品」
-      if (typeof res.matchable_count === 'number') meta += ' · 可搭 ' + res.matchable_count + ' 套';
+      // 2026-12-02 阶段 1：组合数降级为内部诊断，列表优先展示四档结论；
+      // 旧评估记录没有 purchase_value 时回退到旧的「可搭 X 套」展示。
+      const pv = res.purchase_value;
+      if (typeof res.matchable_count === 'number' && !pv) meta += ' · 可搭 ' + res.matchable_count + ' 套';
       if (typeof res.duplicate_score === 'number') meta += ' · 重复度 ' + Math.round(res.duplicate_score * 100) + '%';
-      if (res.suggestion_level) meta += ' · ' + res.suggestion_level;
+      if (pv && pv.level) meta += ' · ' + pv.level;
+      else if (res.suggestion_level) meta += ' · ' + res.suggestion_level;
+      if (pv && pv.signals && pv.signals.saturation && pv.signals.saturation.pressure !== 'unknown'){
+        meta += ' · 库存压力' + _evalPressureLabel(pv.signals.saturation.pressure);
+      }
       if (typeof res.temperature === 'number') meta += ' · ' + res.temperature + '℃';
 
       const card = _histCard('eval', title, meta, function(){ _showEvalDetail(it); });
@@ -4607,6 +4950,14 @@ function _tagsToNote(tags){
   return t ? String(t).slice(NOTE_PREFIX.length) : '';
 }
 
+/* 阶段 3：结构化 status 优先，旧 tags 回落（未迁移的库仍显示正确状态） */
+function _statusFromRaw(g){
+  const st = String(g.status || '').toLowerCase();
+  if (st === 'wash' || st === '暂不可穿') return 'wash';
+  if (st === 'off') return 'off';
+  if (st === 'ok') return 'ok';
+  return _tagsToStatus(g.tags || []);
+}
 function _mapGarment(g){
   const tags = g.tags || [];
   return {
@@ -4620,7 +4971,9 @@ function _mapGarment(g){
     fabric: g.fabric || '',
     occasion: (g.occasion || [])[0] || '日常',
     occasions: (g.occasion || []),
-    status: _tagsToStatus(tags),
+    status: _statusFromRaw(g),
+    wearCount: Math.max(0, parseInt(g.wear_count, 10) || 0),
+    lastWorn: g.last_worn || '',
     notes: _tagsToNote(tags),
     image_url: g.image_url || '',
     _raw: g
@@ -6111,6 +6464,18 @@ function renderMe(u){
   // 同步首页天气卡片城市（资料页与首页保持一致）
   if (u.city) window.W_CITY = u.city;
   if (u.gender) window.W_GENDER = u.gender;
+
+  // 阶段4：资料加载/保存后立即同步购前评估的默认口径
+  if (u.wardrobe_goal){
+    EVAL_GOAL_PROFILE = u.wardrobe_goal;
+    const goalSel = document.querySelector('.eval-goal-select');
+    if (goalSel && goalSel.querySelector('option[value="' + u.wardrobe_goal + '"]')){
+      goalSel.value = u.wardrobe_goal;
+    }
+    const goalHint = document.querySelector('.eval-goal-hint');
+    if (goalHint) goalHint.textContent = '当前目标：' + (EVAL_GOAL_TXT[u.wardrobe_goal] || '通用平衡')
+      + '（来自资料）；这里改只用于本次评估';
+  }
 }
 
 async function _loadProfileUI(){
@@ -6185,6 +6550,13 @@ async function openProfileModal(){
     c.classList.toggle('on', chosen.indexOf(c.dataset.v) >= 0);
   });
 
+  // 阶段4：长期衣橱目标回填（老账号无字段时显示通用平衡）
+  const goalSel = document.querySelector('.pf-goal-select');
+  if (goalSel){
+    const goal = (u && u.wardrobe_goal) || 'balanced';
+    if (goalSel.querySelector('option[value="' + goal + '"]')) goalSel.value = goal;
+  }
+
   document.getElementById('profile-modal').classList.add('open');
 }
 
@@ -6210,6 +6582,8 @@ async function saveProfile(){
     city: (document.getElementById('pf-city').value || '').trim(),
     gender: pfState.gender,
     styles: styles,
+    // 阶段4：长期衣橱目标（只影响购前评估的饱和口径）
+    wardrobe_goal: (document.querySelector('.pf-goal-select') || {}).value || 'balanced',
     // 头像：显式传当前值（含空串表示恢复默认），让后端可清除旧头像
     avatar: PF_AVATAR_URL || ''
   };

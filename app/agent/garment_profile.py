@@ -40,6 +40,12 @@ CATEGORY_ALIASES = {
 # （2026-11-23）。保留空表以兼容可能的旧引用；口径见 normalize_season。
 SEASON_ALIASES: dict[str, str] = {}
 
+# 「其他 / 不确定」哨兵（2026-12-02 购前评估阶段 0）。
+# 不用空串：空串会被 infer_sub_category 按名称/品类兜底推断成一个
+# 伪精确的二级品类，反而制造假精度。哨兵只参与一级品类统计，
+# 不得进入二级判重分母、饱和度 level2_* 或任何别名改写。
+SUB_UNKNOWN = "不确定"
+
 
 @lru_cache(maxsize=512)
 def normalize_category(value: str | None) -> str:
@@ -241,11 +247,26 @@ def _meta_aliases() -> dict[str, str]:
 
 @lru_cache(maxsize=512)
 def _norm_sub(value) -> str:
-    """子品类别名归一：短袖/T恤、阔腿裤/长裤 视为同一属性值。"""
+    """子品类别名归一：短袖/T恤、阔腿裤/长裤 视为同一属性值。
+
+    哨兵 SUB_UNKNOWN 原样返回：禁止别名改写、禁止置空——它代表
+    「用户明确表示不知道」，不是一个可与具体款型比较的属性值。
+    """
     text = str(value or "").strip()
     if not text:
         return ""
+    if text == SUB_UNKNOWN:
+        return SUB_UNKNOWN
     return _meta_aliases().get(text, text)
+
+
+def norm_sub_category(value) -> str:
+    """公开入口：子品类别名归一（含 SUB_UNKNOWN 哨兵保护）。
+
+    购前评估等模块需要按归一后的二级品类做库存统计，但不应直接依赖
+    私有函数 _norm_sub；这里统一收口。
+    """
+    return _norm_sub(value)
 
 
 # ------------------------------------------------------------ 口径统一层
@@ -377,7 +398,9 @@ def canonicalize_item(item: dict, *, strict: bool = True) -> dict:
             corrected.append("color")
 
     sub = str(item.get("sub_category") or "").strip()
-    if sub:
+    # 哨兵原样保留：既不能被别名表改写，也不能被置空，否则会退化成
+    # 「用户未填」并被 infer_sub_category 兜底推断成伪精确值。
+    if sub and sub != SUB_UNKNOWN:
         fixed = _norm_sub(sub)
         if fixed != sub:
             item["sub_category"] = fixed
@@ -442,9 +465,13 @@ def _meta_categories() -> dict[str, list[str]]:
 
 
 def valid_sub_category(sub: str, engine_category: str) -> bool:
-    """判断二级品类是否属于该一级品类；无法判定时返回 True（不误拦）。"""
+    """判断二级品类是否属于该一级品类；无法判定时返回 True（不误拦）。
+
+    2026-12-02 阶段 0：显式放行 SUB_UNKNOWN 哨兵——「其他 / 不确定」
+    必须能一路贯通到评估，不能因不在枚举里被拒或触发推断纠正。
+    """
     text = str(sub or "").strip()
-    if not text:
+    if not text or text == SUB_UNKNOWN:
         return True
     meta_cat = _ENGINE_TO_META_CATEGORY.get(normalize_category(engine_category), "")
     allowed = _meta_categories().get(meta_cat)
@@ -488,7 +515,10 @@ def attribute_set(item: dict, dims: set[str] | None = None) -> set[str]:
             attrs.add(f"{prefix}:{text}")
 
     add("category", normalize_category(item.get("category")))
-    add("sub_category", _norm_sub(item.get("sub_category")))
+    # 哨兵不是可比较的属性，跳过，避免画像里出现 sub_category:不确定
+    sub_for_attrs = _norm_sub(item.get("sub_category"))
+    if sub_for_attrs != SUB_UNKNOWN:
+        add("sub_category", sub_for_attrs)
     add("color", normalize_color(item.get("color")))
     add("fabric", item.get("fabric"))
     add("style", item.get("style"))
@@ -572,14 +602,18 @@ def duplicate_analysis(target: dict, closet: list[dict]) -> dict:
 
         score = (num / den) if den > 0 else 0.0
 
-        # 身份底线：用户确认的子品类 + 颜色全同，无论如何不低于部分重复
-        if (t_sub_source == "user" and t_sub and t_color
-                and i_sub == t_sub
+        # 身份底线：用户确认的子品类 + 颜色全同，无论如何不低于部分重复。
+        # 哨兵不算「用户确认的具体款型」，不触发此底线。
+        if (t_sub_source == "user" and t_sub and t_sub != SUB_UNKNOWN and t_color
+                and i_sub and i_sub != SUB_UNKNOWN and i_sub == t_sub
                 and normalize_color(item.get("color")) == t_color):
             score = max(score, 0.5)
 
-        # 子品类封顶：不同款型最多「部分重复」，不允许冒充高度重复
-        if t_sub and i_sub and i_sub != t_sub:
+        # 子品类封顶：不同款型最多「部分重复」，不允许冒充高度重复。
+        # 任一侧为 SUB_UNKNOWN 时不封顶——未知值不应把分数压到 0.65 以下。
+        if (t_sub and t_sub != SUB_UNKNOWN
+                and i_sub and i_sub != SUB_UNKNOWN
+                and i_sub != t_sub):
             score = min(score, 0.65)
 
         if score > best_score:
@@ -637,7 +671,9 @@ def _dim_similarity(target: dict, item: dict, dim: str) -> tuple[float | None, s
     """
     if dim == "sub_category":
         a, b = _norm_sub(target.get("sub_category")), _norm_sub(item.get("sub_category"))
-        if not a or not b:
+        # 任一侧为「其他 / 不确定」：该维度整体不进分母（返回 None），
+        # 不拿一个未知值去反证相似或差异，也不让它触发子品类封顶。
+        if not a or not b or a == SUB_UNKNOWN or b == SUB_UNKNOWN:
             return None, None
         return (1.0, f"sub_category={a}") if a == b else (0.0, None)
 

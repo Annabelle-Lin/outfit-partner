@@ -45,6 +45,10 @@ def _item_to_response(item: ClothingItem) -> dict:
         "formality_level": item.formality_level,
         "image_url": item.image_url,
         "tags": item.tags or [],
+        # 阶段 3：结构化状态/频次；老库迁移前字段可能为 None，回落默认值
+        "status": getattr(item, "status", None) or "ok",
+        "wear_count": getattr(item, "wear_count", None) or 0,
+        "last_worn": getattr(item, "last_worn", None) or "",
         "created_at": item.created_at.isoformat() if item.created_at else None,
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
     }
@@ -64,6 +68,8 @@ IMPORT_FIELDS = [
     "name", "category", "sub_category", "color", "color_brightness",
     "season", "fit_snug", "fit_silhouette", "fabric", "style",
     "occasion", "warmth_level", "formality_level", "image_url", "tags",
+    # 阶段 3 追加列（放在末尾，保证旧模板原样可导入）
+    "status", "wear_count", "last_worn",
 ]
 REQUIRED_FIELDS = ["name", "category", "sub_category", "color"]
 
@@ -78,7 +84,7 @@ def download_template():
     ws.append(IMPORT_FIELDS)
     # 示例行，导入时会跳过表头，用户删除示例即可
     ws.append(["白色棉T恤", "上装", "T恤", "白", "亮色", "四季", "合身", "直筒", "棉", "基础款",
-               "通勤/日常", 2, 2, "", "百搭/基础"])
+               "通勤/日常", 2, 2, "", "百搭/基础", "ok", 0, ""])
 
     ws2 = wb.create_sheet("填写说明")
     ws2.append(["字段", "可选值（与 /clothing/meta 一致）"])
@@ -92,6 +98,9 @@ def download_template():
         vals = meta.get(key)
         if vals:
             ws2.append([key, " / ".join(str(v) for v in vals)])
+    ws2.append(["status", " / ".join(schemas.CLOTHING_STATUSES) + "（可穿/清洗中/暂不可穿，留空默认 ok）"])
+    ws2.append(["wear_count", "穿着次数，非负整数，留空默认 0"])
+    ws2.append(["last_worn", "上次穿着日期，格式 YYYY-MM-DD，留空表示未记录"])
     ws2.append(["说明", "name/category/sub_category/color 必填；occasion、tags 多个值用 / 分隔；"
                         "warmth_level、formality_level 填 1-5 的整数，留空默认 3"])
 
@@ -209,6 +218,9 @@ async def import_items(user_id: str, file: UploadFile = File(...), db: Session =
             formality_level=formality,
             image_url=data["image_url"],
             tags=cell_list(row, "tags"),
+            status=schemas.norm_clothing_status(data["status"]) or "ok",
+            wear_count=schemas.norm_wear_count(data["wear_count"]) or 0,
+            last_worn=schemas.norm_last_worn(data["last_worn"]) or "",
         )
         db.add(item)
         success += 1
@@ -289,6 +301,9 @@ def create_item(req: schemas.ClothingItemCreate, user_id: str, db: Session = Dep
         formality_level=req.formality_level,
         image_url=req.image_url,
         tags=req.tags,
+        status=req.status,
+        wear_count=req.wear_count,
+        last_worn=req.last_worn,
     )
     db.add(item)
     db.commit()
@@ -355,6 +370,9 @@ def export_items(user_id: str, category: str | None = None, db: Session = Depend
             it.formality_level,
             it.image_url or "",
             "/".join(it.tags or []),
+            getattr(it, "status", None) or "ok",
+            getattr(it, "wear_count", None) or 0,
+            getattr(it, "last_worn", None) or "",
         ])
 
     buf = BytesIO()

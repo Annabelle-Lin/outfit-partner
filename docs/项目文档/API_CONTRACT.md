@@ -262,7 +262,7 @@ HTTP 状态码：成功统一返回 `200 OK`，异常返回 `4xx/5xx`（FastAPI 
 | 1 | 运维 | GET | `/health` | ✅ 已实现 | 存活探测 |
 | 2 | 用户 | POST | `/api/v1/user/register` | ✅ 已实现 | 注册/登录 |
 | 3 | 用户 | GET | `/api/v1/user/profile` | ✅ 已实现 | 用户信息 |
-| 4 | 用户 | PUT | `/api/v1/user/profile` | ✅ 已实现 | 更新资料（昵称/城市/性别/风格/体型/偏好） |
+| 4 | 用户 | PUT | `/api/v1/user/profile` | ✅ 已实现 | 更新资料（昵称/城市/性别/风格/体型/偏好/衣橱目标 wardrobe_goal） |
 | 5 | 用户 | PUT | `/api/v1/user/body` | ✅ 已实现 | 更新体型 |
 | 6 | 用户 | GET | `/api/v1/user/preferences` | ✅ 已实现 | 长期偏好 |
 | 7 | 衣物 | GET | `/api/v1/clothing/meta` | ✅ 已实现 | 标签枚举 |
@@ -280,7 +280,7 @@ HTTP 状态码：成功统一返回 `200 OK`，异常返回 `4xx/5xx`（FastAPI 
 | 19 | 对话 | POST | `/api/v1/chat/{session_id}/end` | ✅ 已实现 | 结束会话 |
 | 20 | 反馈 | POST | `/api/v1/feedback` | ✅ 已实现 | 提交反馈 |
 | 21 | 反馈 | GET | `/api/v1/feedback/history` | ✅ 已实现 | 反馈历史 |
-| 22 | 购前 | POST | `/api/v1/purchase/evaluate` | ✅ 已实现 | 新品评估 |
+| 22 | 购前 | POST | `/api/v1/purchase/evaluate` | ✅ 已实现 | 新品评估（可选 `wardrobe_goal` 单次覆盖饱和口径） |
 | 23 | 购前 | GET | `/api/v1/purchase/history` | ✅ 已实现 | 评估历史 |
 
 ---
