@@ -83,6 +83,53 @@ def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSessio
     )
 
 
+def _dialogue_cache_key(session: ChatSession, items: list[ClothingItem], user: User,
+                        profile: dict, profile_source: str, temp_pref: dict) -> tuple | None:
+    """AI 对话推荐缓存键（2026-12-03）。
+
+    与首页不同，对话是「有状态」的：shown/rejected/temp_pref/occasion/travel/
+    locked_outfit 等都会改变引擎结果，因此全部纳入 key；user_id 与衣橱摘要
+    保证不跨用户串缓存。
+
+    故意不纳入 user_text / history：**文案不缓存**，命中时仍按本轮输入重新
+    生成（见 _run_recommend 的 content is None 分支）。这样多人同时问同一句
+    能共享 2.75s 的引擎结果，又不会把 A 的文案答给 B。
+    """
+    cons = session.constraints or {}
+    if cons.get("scene") == "home":
+        return None  # 首页走 _home_cache_key，两条语义隔离
+    wardrobe = "|".join(
+        f"{i.item_id}:{getattr(i, 'updated_at', '')}"
+        for i in sorted(items, key=lambda x: x.item_id)
+    )
+    long_term_prefs = {
+        "color": user.pref_color, "style": user.pref_style,
+        "comfort": user.pref_comfort, "occasion": user.pref_occasion,
+        "fabric": user.pref_fabric,
+    }
+    return (
+        "__dialogue__",                     # 哨兵：任何真实 user_id 都不会撞上
+        session.user_id,
+        hashlib.md5(wardrobe.encode("utf-8")).hexdigest(),
+        session.occasion or "",
+        session.weather_temp,
+        getattr(session, "weather_temp_min", None),
+        getattr(session, "weather_temp_max", None),
+        session.weather_rain,
+        getattr(session, "weather_rain_prob", None),
+        session.weather_city,
+        json.dumps(temp_pref or {}, sort_keys=True, ensure_ascii=False, default=str),
+        # 引擎只把 shown 当集合用（set(shown_outfit_ids)），排序保证语义相同
+        "|".join(sorted(session.shown_outfit_ids or [])),
+        json.dumps(cons, sort_keys=True, ensure_ascii=False, default=str),
+        user.body_shape or "",
+        getattr(user, "wardrobe_goal", "") or "",
+        json.dumps(profile, sort_keys=True, ensure_ascii=False, default=str),
+        json.dumps(long_term_prefs, sort_keys=True, ensure_ascii=False, default=str),
+        profile_source or "",
+    )
+
+
 def _home_cache_get(key: tuple) -> tuple[list, str] | None:
     """P0.5：改走跨进程 SQLite 共享缓存；命中即为深拷贝（JSON 反序列化），
     调用方可安全改写 outfit_id/理由而不污染缓存原件。"""
@@ -1711,11 +1758,16 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
     # AI 对话推荐不带 scene 标记，仍按「场合 + 天气」原机制工作。
     ctx = _build_recommend_ctx(session, user, item_dicts,
                                recommendation_profile, profile_source)
-    # 首页今日穿搭：纯净首屏请求直接复用缓存，跳过整段引擎计算与文案调用。
+    # 缓存：首页复用「结果 + 文案」，对话只复用「引擎结果」（文案按本轮输入重生成）。
+    # 两条 key 用不同哨兵隔离，且覆盖全部会影响 ctx 的会话/用户/衣橱状态。
     _is_home = (session.constraints or {}).get("scene") == "home"
-    _cache_key = _home_cache_key(
-        session.user_id, items, session, user,
-        recommendation_profile, ctx.temp_pref) if _is_home else None
+    _cache_key = (
+        _home_cache_key(session.user_id, items, session, user,
+                        recommendation_profile, ctx.temp_pref)
+        if _is_home else
+        _dialogue_cache_key(session, items, user, recommendation_profile,
+                            profile_source, ctx.temp_pref)
+    )
     _cached = _home_cache_get(_cache_key) if _cache_key else None
     # P0.5 singleflight：miss 时先抢文件级占位，只有一个进程真正跑引擎；
     # 其余并发请求短暂等待缓存落地，超时则降级各自计算（避免长时间阻塞）。
@@ -1728,7 +1780,10 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
 
     _engine_t0 = time.perf_counter()
     if _cached is not None:
-        outfits, content = _cached
+        outfits, cached_content = _cached
+        # 对话文案带 user_text / 上一轮 history 语义，绝不能复用别人的回答；
+        # 置 None 让下方按本轮上下文重新生成（首页才整段复用）。
+        content = cached_content if _is_home else None
         result = {}
         _engine_ms = 0.0
     else:
@@ -1777,7 +1832,7 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         if (i.category == "配饰" or i.sub_category in ("帽子", "围巾", "腰带", "包包", "首饰"))
         and (i.name or "").strip()
     ]
-    if _cached is None:
+    if content is None:
         # 1.2：把上一轮对话带给模型，避免「换成裙子」时丢失前文语境
         history = _recent_history(db, session.session_id)
         _reply_timeout = llm_timeout
