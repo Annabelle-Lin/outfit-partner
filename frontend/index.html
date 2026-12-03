@@ -2158,10 +2158,10 @@ h1.page-title{font-size:37px}
         <div class="card chat-shell" style="padding:20px">
           <div class="chat-scroll" id="chat-scroll"></div>
           <div class="quick-row" id="quick-row">
-            <div class="chip" onclick="sendQuick('换成裙子')">换成裙子</div>
+            <div class="chip" onclick="sendQuick('今天穿什么？')">今天穿什么？</div>
+            <div class="chip" onclick="sendQuick('加个配饰')">加个配饰</div>
             <div class="chip" onclick="sendQuick('不要黑色')">不要黑色</div>
-            <div class="chip" onclick="sendQuick('更休闲一点')">更休闲</div>
-            <div class="chip" onclick="sendQuick('今晚约会，温柔一点')">约会 · 温柔</div>
+            <div class="chip" onclick="sendQuick('第一套不错')">第一套不错</div>
           </div>
           <div class="chat-quota" id="chat-quota"></div>
           <div class="chat-input-bar">
@@ -5436,7 +5436,13 @@ function _weatherPayload(){
     temp_max: (w.tempMax != null) ? w.tempMax : null,
     rain: (w.rain || w.cond || '未知'),
     source: w.source || 'open-meteo',
-    rain_probability: w.rainProb
+    rain_probability: w.rainProb,
+    // 地域气候修正（灰度）：后端天气接口已返回这些字段，原样带上；
+    // 老缓存没有就留空，后端会用同城缓存/城市纬度补齐。
+    humidity: w.humidity || null,
+    wind_kmh: w.wind_kmh || null,
+    apparent_temp: w.apparent_temp || null,
+    latitude: w.latitude || null
   };
 }
 
