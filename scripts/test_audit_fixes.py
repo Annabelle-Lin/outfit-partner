@@ -206,13 +206,17 @@ ck("泛类词「帽子」不带 name_hint",
 # 引擎：点名换帽子时，同套里的围巾等其他配饰必须保留
 ctx_hat = RecommendContext(user_id="u", occasion="日常",
                            weather_temp=12, weather_temp_min=8, weather_temp_max=16)
-base = list(ENGINE.recommend(ctx_hat, ITEMS)["outfits"][0]["items"])
+# 用原始 ITEMS 还原基底：推荐响应经 _to_response 裁剪，不带 sub_category，
+# 而下面的构造必须按最小品类去重。
+base = [BY_ID[o["item_id"]] for o in ENGINE.recommend(ctx_hat, ITEMS)["outfits"][0]["items"]]
 beanie = BY_ID.get("i_fa20c59867")
 scarf = BY_ID.get("i_00ea3260db")
 if beanie and scarf:
-    base += [beanie]
-    if not any(i.get("item_id") == scarf["item_id"] for i in base):
-        base += [scarf]
+    # Top3 允许随引擎策略变化：基底可能已自带另一顶帽子/另一条围巾。
+    # 先按最小品类清掉这两类，再放入本用例指定的帽子与围巾；否则构造出
+    # 「一套两条围巾」的非法基底，测的就不是点名替换逻辑了。
+    base = [i for i in base if i.get("sub_category") not in ("帽子", "围巾")]
+    base += [beanie, scarf]
     res = ENGINE.refine(base, "配饰", ITEMS, ctx_hat,
                         sub_category="帽子", name_hint="毛线帽")
     ck("点名替换有结果", bool(res.get("outfit")), res.get("reason"))

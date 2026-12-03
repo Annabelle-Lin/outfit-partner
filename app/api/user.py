@@ -54,6 +54,8 @@ def _user_to_response(user: User) -> schemas.UserResponse:
             occasion=user.pref_occasion or 5,
             fabric=user.pref_fabric or 5,
         ),
+        # 阶段 4：老库 / 老账号没有目标时统一回 balanced，前端直接显示中文标签
+        wardrobe_goal=user.wardrobe_goal or "balanced",
     )
 
 
@@ -162,6 +164,10 @@ def update_profile(req: schemas.UserProfileUpdate, db: Session = Depends(get_db)
         user.gender = req.gender
     if req.styles is not None:
         user.styles = list(req.styles)
+    # 阶段 4：衣橱目标持久化。schemas 已把中文别名 / 非法值温和归一，
+    # 这里只写规范 code；None 表示本次未提交，不覆盖原设置。
+    if req.wardrobe_goal is not None:
+        user.wardrobe_goal = req.wardrobe_goal
 
     if req.body is not None:
         b = req.body

@@ -1,15 +1,22 @@
 # -*- coding: utf-8 -*-
-"""推荐引擎「精确等价加速」门禁（2026-12-02）。
+"""推荐引擎等价性门禁（2026-12-02，2026-12-03 分层契约）。
 
-固定衣橱 / 天气 / 场景 / 偏好，锁定四类签名，优化前后必须完全一致：
+固定衣橱 / 天气 / 场景 / 偏好，锁定四类签名：
   1. Top3 的单品集合、顺序、score、score_details、visual_scores、reason
   2. 空结果 reason
   3. recommend 过程中的拒绝原因统计
   4. 完整枚举（_enumerate × _reject_reason）的拒绝原因统计
 
+两层契约（2026-12-03 Vivian 以产品负责人身份授权放弃逐字节一致）：
+  - ENGINE_CORE_BUCKET=1（默认分桶路径）：逐字节锁已废弃。校验 Top3 重合
+    ≥30/36、空结果诊断一致、完整枚举拒绝统计逐字节一致；过程拒绝统计随
+    候选集收缩，不再逐字节比较。质量下界另由 test_core_bucket_quality.py 锁。
+  - ENGINE_CORE_BUCKET=0（全量回退路径）：原 12/12 逐字节契约不变。
+
 用法（项目根目录）：
     PYTHONPATH=. C:/Python311/python.exe scripts/test_recommend_equivalence.py --save
     PYTHONPATH=. C:/Python311/python.exe scripts/test_recommend_equivalence.py
+    ENGINE_CORE_BUCKET=0 PYTHONPATH=. C:/Python311/python.exe scripts/test_recommend_equivalence.py
 """
 import json
 import os
@@ -232,6 +239,32 @@ def main():
         return 2
 
     base = json.loads(BASELINE.read_text(encoding="utf-8"))
+
+    if _engine.ENGINE_CORE_BUCKET:
+        # 授权放宽契约：分桶后候选集收缩，Top3 与过程拒绝统计允许变化；
+        # 仍锁住「结果重合度」「空结果诊断」「全量枚举判定逻辑」三条不变量。
+        fails = []
+        overlap = 0
+        for scen, b in base.items():
+            n = sig.get(scen, {})
+            bs = {o["fingerprint"] for o in b["top3"]}
+            ns = {o["fingerprint"] for o in n.get("top3", [])}
+            ov = len(bs & ns)
+            overlap += ov
+            if ov < 2:
+                fails.append(f"{scen}.top3_overlap {ov}/3")
+            if b.get("empty_reason") != n.get("empty_reason"):
+                fails.append(f"{scen}.empty_reason")
+            if b.get("rejected_full") != n.get("rejected_full"):
+                fails.append(f"{scen}.rejected_full")
+            print(("PASS  " if not any(f.startswith(scen + ".") for f in fails)
+                   else "FAIL  ") + scen + f"  Top3重合 {ov}/3")
+        print(f"\n等价性（授权放宽）：Top3 {overlap}/{3 * len(base)}，"
+              f"需要 ≥30；失败项 {len(fails)}")
+        for f in fails:
+            print("  FAIL " + f)
+        return 1 if fails or overlap < 30 else 0
+
     fails = 0
     for scen in base:
         if json.dumps(base[scen], ensure_ascii=False, sort_keys=True) == \

@@ -39,7 +39,9 @@ DELETE /purchase/{evaluation_id} 删除一条评估记录
    空衣橱首评体验差：分别改为同签名同条件复用记录、明确提示降级、
    套装/空衣橱文案兜底。
 """
+import json
 from datetime import datetime
+from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
@@ -47,21 +49,32 @@ from sqlalchemy.orm import Session
 from app import schemas, utils
 from app.agent.engine import RecommendContext, outfit_core_signature
 from app.agent.garment_profile import (
+    SUB_UNKNOWN,
     duplicate_analysis,
     effective_season,
     effective_warmth,
     infer_season,
     infer_sub_category,
     infer_warmth,
+    norm_sub_category,
     normalize_category,
     normalize_color,
     normalize_fabric,
     normalize_season,
     season_similarity,
     valid_sub_category,
+    warmth_bucket,
 )
 from app.api import ok
 from app.db import ClothingItem, PurchaseEvaluation, User, get_db
+from app.wardrobe_goals import (
+    goal_config,
+    goal_label,
+    normalize_wardrobe_goal,
+    pressure_from_ratio,
+    resolve_goal,
+    threshold_text,
+)
 
 router = APIRouter()
 
@@ -201,9 +214,16 @@ def _build_target(raw: schemas.TargetItem) -> dict:
     # 被错带成 5 档。此处做归属校验，不合法时退回按名称/品类推断，
     # 并在 _attr_source 标注 corrected，不伪装成用户确认值。
     sub_ok = valid_sub_category(raw_sub, category)
-    sub_category = infer_sub_category(name, category, raw_sub if sub_ok else "")
-    sub_source = "corrected" if raw_sub and not sub_ok else (
-        "user" if raw_sub else "inferred"
+    # 2026-12-02 阶段 0：「其他 / 不确定」哨兵原样保留，禁止触发
+    # infer_sub_category 兜底推断成伪精确值；_attr_source 标 unknown，
+    # 前端不得把它显示为已确认的二级品类。
+    is_unknown = raw_sub == SUB_UNKNOWN
+    sub_category = (SUB_UNKNOWN if is_unknown
+                    else infer_sub_category(name, category, raw_sub if sub_ok else ""))
+    sub_source = "unknown" if is_unknown else (
+        "corrected" if raw_sub and not sub_ok else (
+            "user" if raw_sub else "inferred"
+        )
     )
 
     warmth_source = "user"
@@ -270,6 +290,10 @@ def _closet_item(row: ClothingItem) -> dict:
         "formality_level": row.formality_level,
         "image_url": row.image_url or "",
         "tags": list(row.tags or []),
+        # 阶段 3：结构化状态/频次；老库迁移前 get 兜底，不影响判重与枚举
+        "status": str(getattr(row, "status", None) or "ok"),
+        "wear_count": int(getattr(row, "wear_count", None) or 0),
+        "last_worn": str(getattr(row, "last_worn", None) or ""),
     }
     item["warmth_level"] = effective_warmth(item)
     if not item["season"] or normalize_season(item["season"]) in ("", "四季", "None"):
@@ -356,57 +380,531 @@ def _target_self_check(target: dict, temp: float | None, occasion: str, season: 
     return {"passed": not violations, "violations": violations}
 
 
-def _suggestion(duplicate: dict, matchable_count: int, partners: list[str],
-                temp: float | None, nearest_name: str | None,
-                wardrobe_gap: list[str] | None = None) -> tuple[str, str]:
-    """按 K-PREF-03 给出建议与档位。
+# ---------------------------------------------------------------- 阶段 1：结构 / 功能 / 饱和度
+# 2026-12-02（D1 拍板 A）：CORE_CATS 排除鞋/外套/配饰。换包、换鞋属于
+# 组合膨胀，不该被算成新的穿搭骨架；新外套虽然显著改变保暖与场景能力，
+# 也由 functional_coverage_delta 衡量，不塞进 core 指标。
+# 不变式 I1/I2：以下全部由已有的 with_target / closet_only / closet 做
+# O(n) 后处理，不调用任何新的引擎枚举，也不修改 engine.py。
+CORE_CATS = {"上装", "下装", "连衣裙", "套装"}
+STRUCTURE_CATS = set(CORE_CATS)
+FUNCTION_CATS = {"外套", "鞋", "配饰"}
+_CONCRETE_SEASONS = {"春秋", "春", "夏", "秋", "冬"}
+# 阶段 2：全衣橱功能库存的规范场景（来自 clothing_meta.json，读一次缓存）
+@lru_cache(maxsize=1)
+def _canonical_occasions() -> tuple[str, ...]:
+    try:
+        from app.config import RULES_DIR
+        meta = json.loads((RULES_DIR / "clothing_meta.json").read_text(encoding="utf-8"))
+        return tuple(str(x).strip() for x in meta.get("occasion", []) if str(x).strip())
+    except Exception:
+        return ("日常", "上课", "通勤", "面试", "出游", "旅游", "运动", "约会", "正式", "居家")
 
-    建议购买：重复度 < 0.5 且 组合数 ≥ 3
-    谨慎购买：重复度 0.5~0.7，或 组合数 1~2
-    不建议：重复度 ≥ 0.7，或 组合数 = 0
 
-    2026-11-22 实测修正：组合数 0 且能诊断出衣橱缺口时，不再笼统说
-    「买回去大概率闲置」——问题可能在衣橱（缺基础款/保暖单品）而不在
-    这件新品；应点名缺什么，把「不建议」降级为「谨慎购买」。
+_FORMALITY_SLOTS = ("低", "中", "高")
+_ADDED_KEYS = ("season_added", "occasion_added", "formality_added",
+              "color_added", "warmth_added")
+
+# 二级品类 → 主功能维度（字段规格 §2.2）。connectable_items 只作辅助信号，
+# 不参与 has_clear_function_gap：它几乎恒非空，会让所有包都被误判
+# 「补上了明确功能缺口」，进而被 R4 抬成建议购买。
+_MAIN_DIM_GROUPS = [
+    ({"包包", "首饰", "墨镜", "腰带"}, {"occasion_added", "color_added"}),
+    ({"围巾", "手套", "帽子"}, {"warmth_added", "season_added", "color_added"}),
+    ({"袜子"}, {"season_added", "color_added"}),
+    ({"羽绒服", "棉服", "大衣", "冲锋衣"},
+     {"warmth_added", "season_added", "occasion_added"}),
+    ({"风衣", "夹克", "开衫", "西装外套", "皮衣"},
+     {"season_added", "formality_added", "occasion_added"}),
+    ({"皮鞋", "乐福鞋", "单鞋", "靴子"},
+     {"formality_added", "occasion_added", "season_added"}),
+    ({"运动鞋", "帆布鞋", "凉鞋", "拖鞋"}, {"occasion_added", "season_added"}),
+    ({"衬衫", "T恤", "针织衫", "毛衣", "卫衣", "背心", "吊带", "马甲", "打底衫"},
+     {"occasion_added", "formality_added", "season_added"}),
+    ({"长裤", "短裤", "牛仔裤", "运动裤", "西裤", "打底裤", "半身裙", "背带裤"},
+     {"formality_added", "season_added", "color_added"}),
+    ({"连衣裙", "连体裤", "背带裙", "西装套装", "运动套装", "休闲套装"},
+     {"occasion_added", "formality_added", "season_added"}),
+]
+
+
+def _main_dims(sub: str, category: str) -> set[str]:
+    for subs, dims in _MAIN_DIM_GROUPS:
+        if sub in subs:
+            return set(dims)
+    # 二级未知（含 SUB_UNKNOWN）或枚举外：按一级品类给保守默认
+    if category in FUNCTION_CATS:
+        return {"season_added", "warmth_added", "occasion_added", "color_added"}
+    return {"occasion_added", "formality_added", "season_added"}
+
+
+def _core_key(outfit: dict, *, drop_target: bool = False) -> tuple:
+    """服装骨架指纹：只取 CORE_CATS 内的单品 id，排序后成元组去重。"""
+    ids = []
+    for it in outfit.get("items", []):
+        if drop_target and it.get("item_id") == TARGET_ID:
+            continue
+        if normalize_category(it.get("category")) in CORE_CATS:
+            ids.append(str(it.get("item_id") or ""))
+    return tuple(sorted(ids))
+
+
+def _structure_increment(target: dict, with_target: list[dict]) -> tuple[int | None, bool]:
+    """new_outfit_core_count：功能组返回 (None, True)，禁止显示 0。"""
+    cat = normalize_category(target.get("category"))
+    if cat not in STRUCTURE_CATS:
+        return None, True
+    cores = {k for k in (_core_key(o) for o in with_target) if k}
+    return len(cores), False
+
+
+def _form_bucket(v) -> str:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return ""
+    if n <= 2:
+        return "低"
+    if n == 3:
+        return "中"
+    return "高"
+
+
+def _functional_delta(target: dict, closet: list[dict],
+                      with_target: list[dict]) -> dict:
+    """功能增量：5 个 *_added 集合差 + 可连接单品；结构化对象，不压成分数。"""
+    cat = normalize_category(target.get("category"))
+    sub_raw = norm_sub_category(target.get("sub_category"))
+    level2 = sub_raw if (sub_raw and sub_raw != SUB_UNKNOWN) else None
+
+    if level2:
+        baseline = [i for i in closet
+                    if normalize_category(i.get("category")) == cat
+                    and norm_sub_category(i.get("sub_category")) == level2]
+        if len(baseline) >= 3:
+            baseline_group = "level2"
+        else:
+            baseline = [i for i in closet if normalize_category(i.get("category")) == cat]
+            baseline_group = "level1_fallback"
+    else:
+        baseline = [i for i in closet if normalize_category(i.get("category")) == cat]
+        baseline_group = "level1"
+
+    # 季节：四季视为覆盖全部具体季节，避免「衣橱有四季款」仍误报缺口
+    base_seasons: set[str] = set()
+    for i in baseline:
+        s = normalize_season(i.get("season"))
+        if s == "四季":
+            base_seasons |= _CONCRETE_SEASONS
+        elif s:
+            base_seasons.add(s)
+    t_season = normalize_season(target.get("season"))
+    season_added = ([t_season] if t_season and t_season in _CONCRETE_SEASONS
+                    and t_season not in base_seasons else [])
+
+    t_occ = {str(x).strip() for x in (target.get("occasion") or []) if str(x).strip()}
+    base_occ: set[str] = set()
+    for i in baseline:
+        base_occ |= {str(x).strip() for x in (i.get("occasion") or []) if str(x).strip()}
+    occasion_added = sorted(t_occ - base_occ)
+
+    t_form = _form_bucket(target.get("formality_level"))
+    base_form = {_form_bucket(i.get("formality_level")) for i in baseline} - {""}
+    formality_added = [t_form] if t_form and t_form not in base_form else []
+
+    t_color = normalize_color(target.get("color"))
+    base_colors = {normalize_color(i.get("color")) for i in baseline} - {""}
+    color_added: list[str] = []
+    if t_color and t_color not in base_colors:
+        color_added.append(t_color)
+    t_br = str(target.get("color_brightness") or "").strip()
+    base_br = {str(i.get("color_brightness") or "").strip() for i in baseline} - {""}
+    if t_br and t_br not in base_br:
+        color_added.append(t_br)
+
+    t_warm = warmth_bucket(effective_warmth(target))
+    base_warm = {warmth_bucket(effective_warmth(i)) for i in baseline}
+    warmth_added = [t_warm] if t_warm not in base_warm else []
+
+    connectable: dict[str, set[str]] = {}
+    for o in with_target:
+        for it in o.get("items", []):
+            if it.get("item_id") == TARGET_ID:
+                continue
+            c = normalize_category(it.get("category")) or "其他"
+            connectable.setdefault(c, set()).add(str(it.get("item_id") or ""))
+    connectable_items = {k: len(v) for k, v in sorted(connectable.items())}
+    connectable_cores = {k for k in (_core_key(o, drop_target=True)
+                                    for o in with_target) if k}
+
+    delta = {
+        "baseline_group": baseline_group,
+        "baseline_size": len(baseline),
+        "season_added": season_added,
+        "occasion_added": occasion_added,
+        "formality_added": formality_added,
+        "color_added": color_added,
+        "warmth_added": warmth_added,
+        "connectable_items": connectable_items,
+        "connectable_core_count": len(connectable_cores),
+    }
+    added_keys = {k for k in _ADDED_KEYS if delta[k]}
+    dims = _main_dims(level2 or "", cat)
+    delta["main_dims"] = sorted(dims)
+    delta["has_clear_function_gap"] = bool(added_keys & dims)
+    delta["functional_low"] = not added_keys
+    return delta
+
+
+def _category_saturation(target: dict, closet: list[dict], season: str,
+                         goal: str = "balanced") -> dict:
+    """品类库存压力：相对用户自身分布，无绝对件数阈值。
+
+    SUB_UNKNOWN 哨兵时 level2_* 全为 None，functional_peer_count 不计算。
+    wearable_count 阶段 3 起优先读结构化 status（ok/wash/off），
+    老数据无 status 时回落 tags（清洗中/暂不可穿），两条口径都容错。
+
+    阶段 4：倍率算法与 sample_ok 不变，只按用户衣橱目标换分档倍率。
+    目标只影响 pressure 标签，不改重复度阈值、不改 R1–R9 规则顺序。
     """
-    score = duplicate.get("score") or 0.0
-    level = duplicate.get("level")
-    temp_text = f"{temp:g}℃" if temp is not None else "当前气温"
-    partner_text = "、".join(partners[:3]) if partners else "（暂无）"
-    gap = wardrobe_gap or []
+    cat = normalize_category(target.get("category"))
+    sub_raw = norm_sub_category(target.get("sub_category"))
+    level2 = sub_raw if (sub_raw and sub_raw != SUB_UNKNOWN) else None
+    total = len(closet)
+    same1 = [i for i in closet if normalize_category(i.get("category")) == cat]
+    level1_total = len(same1)
+    level1_share = round(level1_total / total, 4) if total else None
 
-    if score >= 0.7:
-        return (
-            "不建议购买",
-            f"与衣橱中「{nearest_name or '同类单品'}」重复度 {score:.2f}（{level}），"
-            f"再买一件利用率会很低。",
+    wearable_count = 0
+    for i in same1:
+        # 阶段 3：status 优先；老数据没有 status 时回落 tags，保证迁移前后口径一致
+        st = str(i.get("status") or "").strip().lower()
+        if st in ("wash", "off"):
+            continue
+        if st != "ok":
+            tags = [str(t) for t in (i.get("tags") or [])]
+            if "清洗中" in tags or "暂不可穿" in tags:
+                continue
+        if (season_similarity(i.get("season"), season) or 0) <= 0:
+            continue
+        wearable_count += 1
+
+    level2_total = None
+    level2_share = None
+    functional_peer_count = None
+    peer_examples: list[str] = []
+    if level2:
+        same2 = [i for i in same1 if norm_sub_category(i.get("sub_category")) == level2]
+        level2_total = len(same2)
+        level2_share = round(level2_total / level1_total, 4) if level1_total else None
+        t_occ = {str(x).strip() for x in (target.get("occasion") or []) if str(x).strip()}
+        t_br = str(target.get("color_brightness") or "").strip()
+        for i in same2:
+            i_occ = {str(x).strip() for x in (i.get("occasion") or []) if str(x).strip()}
+            if t_occ and not (t_occ & i_occ):
+                continue
+            if (season_similarity(i.get("season"), season) or 0) <= 0:
+                continue
+            if t_br and str(i.get("color_brightness") or "").strip() != t_br:
+                continue
+            peer_examples.append(str(i.get("name") or "同类单品"))
+        functional_peer_count = len(peer_examples)
+
+    # 该用户自身「各二级品类占其一级品类的比例」的中位数
+    shares: list[float] = []
+    for c in {normalize_category(i.get("category")) for i in closet}:
+        group = [i for i in closet if normalize_category(i.get("category")) == c]
+        if not group:
+            continue
+        counts: dict[str, int] = {}
+        for i in group:
+            s = norm_sub_category(i.get("sub_category"))
+            if not s or s == SUB_UNKNOWN:
+                continue
+            counts[s] = counts.get(s, 0) + 1
+        shares.extend(n / len(group) for n in counts.values())
+    shares.sort()
+    if shares:
+        n = len(shares)
+        median = shares[n // 2] if n % 2 else (shares[n // 2 - 1] + shares[n // 2]) / 2
+    else:
+        median = 0.0
+
+    sample_ok = level1_total >= 5
+    pressure_ratio = None
+    if sample_ok and level2 and level2_share is not None and median > 0:
+        pressure_ratio = round(level2_share / median, 2)
+    # 阶段 4：同一个倍率，按用户目标换成不同的分档标签。
+    pressure = pressure_from_ratio(pressure_ratio, goal)
+    cfg = goal_config(goal)
+
+    return {
+        "level1": cat,
+        "level2": level2,
+        "level1_total": level1_total,
+        "level2_total": level2_total,
+        "level1_share": level1_share,
+        "level2_share": level2_share,
+        "wearable_count": wearable_count,
+        "functional_peer_count": functional_peer_count,
+        "peer_examples": peer_examples[:3],
+        "median_level2_share": round(median, 4),
+        "pressure_ratio": pressure_ratio,
+        "pressure": pressure,
+        "sample_ok": sample_ok,
+        "sub_unknown": level2 is None,
+        # 阶段 4：把「按什么口径判的」显式返回，供前端展示与回归断言
+        "goal": goal,
+        "goal_label": goal_label(goal),
+        "high_threshold": cfg["high"],
+        "medium_threshold": cfg["medium"],
+        "pressure_basis": threshold_text(goal),
+    }
+
+
+def _functional_inventory(target: dict, closet: list[dict], season: str) -> dict:
+    """阶段 2：全衣橱功能库存盘点（场景 / 季节 / 正式度）。
+
+    与阶段 1 的 functional_coverage_delta（同二级/一级品类 baseline 的集合差）
+    严格分离：这里回答「我的整个衣橱在这三个维度上各有多少件、新品落在
+    哪几档、这些档位是空白还是稀缺」，不压成分数，**不参与 R1–R9 结论**。
+
+    - 规范场景取 clothing_meta.json；衣橱/新品里出现但不在规范集的值原样保留，
+      不丢弃（用户自定义场景仍有意义），但统计「空白档」只看规范集。
+    - 季节：新品写「四季」视为覆盖全部具体季节（与阶段 1 同口径）；
+      inventory 统计规范季节，避免把「四季」本身当成一个可比较档位。
+    - 稀缺（thin）：该档件数 >0 且 < 该用户「实际出现过的档位」件数中位数；样本 <5 件
+      时 sample_ok=False，thin 一律不报，避免 3 件衣橱里 2 件日常被判「丰富」。
+    - 可穿口径：tags 含「清洗中/暂不可穿」的件数单列 wearable_count，
+      不参与空白/稀缺判定（库存是「有没有」，可穿是「现在能不能穿」）。
+    """
+    canon_occ = _canonical_occasions()
+    canon_season = ("春秋", "春", "夏", "秋", "冬")
+    sample_ok = len(closet) >= 5
+
+    def _slot_counts(values: list[str], slots: tuple[str, ...],
+                     *, canon_only: bool) -> tuple[dict, list[float]]:
+        """统计每个槽位的件数；返回 (inventory, 用于中位数的件数列表)。
+
+        中位数只取「衣橱实际出现过」的档位件数：把从未出现的空档 0 也算进去
+        会把中位数压成 0，thin 判定将永远不触发（实测 M4 暴露）。
+        """
+        from collections import Counter
+        counter = Counter(v for v in values if v)
+        inv: dict[str, dict] = {s: {"count": counter.get(s, 0)} for s in slots}
+        if not canon_only:
+            for v, n in counter.items():
+                if v not in inv:
+                    inv[v] = {"count": n}  # 非规范值保留展示，但不进空白/稀缺判定
+        med_vals = [float(n) for n in counter.values() if n > 0]
+        return inv, med_vals
+
+    def _median(vals: list[float]) -> float:
+        if not vals:
+            return 0.0
+        s = sorted(vals)
+        n = len(s)
+        return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+    # ---- 场景 ----
+    occ_values: list[str] = []
+    for i in closet:
+        occ_values.extend(str(x).strip() for x in (i.get("occasion") or []) if str(x).strip())
+    t_occ = [str(x).strip() for x in (target.get("occasion") or []) if str(x).strip()]
+    occ_inv, occ_med = _slot_counts(occ_values, canon_occ, canon_only=False)
+    occ_median = _median(occ_med)
+
+    # ---- 季节 ----
+    sea_values: list[str] = []
+    for i in closet:
+        s = normalize_season(i.get("season"))
+        if s == "四季":
+            sea_values.extend(canon_season)
+        elif s:
+            sea_values.append(s)
+    t_sea_raw = normalize_season(target.get("season"))
+    if t_sea_raw == "四季":
+        t_sea = list(canon_season)
+    else:
+        t_sea = [t_sea_raw] if t_sea_raw else []
+    sea_inv, sea_med = _slot_counts(sea_values, canon_season, canon_only=True)
+    sea_median = _median(sea_med)
+
+    # ---- 正式度 ----
+    form_values = [_form_bucket(i.get("formality_level")) for i in closet]
+    form_values = [x for x in form_values if x]
+    t_form = _form_bucket(target.get("formality_level"))
+    form_inv, form_med = _slot_counts(form_values, _FORMALITY_SLOTS, canon_only=True)
+    form_median = _median(form_med)
+
+    def _describe(inv: dict, targets: list[str], median: float,
+                  canon: tuple[str, ...]) -> dict:
+        target_slots = [s for s in dict.fromkeys(targets) if s]
+        empty = [s for s in target_slots if s in canon and inv.get(s, {}).get("count", 0) == 0]
+        thin = ([s for s in target_slots if s in canon and 0 < inv.get(s, {}).get("count", 0) < median]
+                if sample_ok and median > 0 else [])
+        return {
+            "target_slots": target_slots,
+            "empty_slots": empty,           # 全衣橱完全没有 → 真空白
+            "thin_slots": thin,             # 有但低于自身中位数 → 相对稀缺
+            "median_count": round(median, 2),
+            "inventory": {s: inv.get(s, {"count": 0}) for s in target_slots},
+        }
+
+    result = {
+        "scope": "whole_wardrobe",  # 明示与 functional_coverage_delta 的 baseline 区别
+        "wardrobe_size": len(closet),
+        "sample_ok": sample_ok,
+        "occasion": _describe(occ_inv, t_occ, occ_median, canon_occ),
+        "season": _describe(sea_inv, t_sea, sea_median, canon_season),
+        "formality": _describe(form_inv, [t_form] if t_form else [], form_median, _FORMALITY_SLOTS),
+    }
+    result["has_blank_slot"] = any(result[d]["empty_slots"] for d in ("occasion", "season", "formality"))
+    result["has_thin_slot"] = any(result[d]["thin_slots"] for d in ("occasion", "season", "formality"))
+    return result
+
+
+def _purchase_value(*, duplicate, self_check, saturation, delta,
+                    structure_count, structure_na, matchable_count,
+                    closet_only_count, closet_size, wardrobe_gap,
+                    target, user_reasons, goal: str = "balanced") -> dict:
+    """R1–R9 有序命中。I5：不读取任何「组合数 / 核心数」的单一阈值。
+
+    matchable_count == 0 是「完全搭不上」的事实判定（沿用旧语义），
+    不是数量阈值；R8b 是对规格 R8 的必要补充，避免 0 套无缺口时
+    被 R9 误判成「建议购买」。
+
+    阶段 4：goal 只改变 saturation.pressure 的分档倍率，R1–R9 的顺序与
+    判重阈值一律不动；结论文案会点名本次按哪种衣橱目标判的。
+    """
+    score = float(duplicate.get("score") or 0.0)
+    pressure = saturation.get("pressure")
+    gap = wardrobe_gap or []
+    goal_code = resolve_goal(goal, saturation.get("goal"))
+    basis = f"按「{goal_label(goal_code)}」口径（{threshold_text(goal_code)}）"
+    reasons: list[dict] = []
+
+    def hit(rule_id: str, level: str, text: str) -> str:
+        reasons.append({"rule_id": rule_id, "text": text})
+        return level
+
+    if not self_check.get("passed", True):  # R1
+        msgs = "；".join(v["message"] for v in self_check.get("violations", []))
+        level = hit("R1", "不建议购买", f"这件单品在当前条件下本身不合适：{msgs}")
+    elif score >= 0.7:  # R2
+        level = hit("R2", "不建议购买",
+                    f"与衣橱同类单品重复度 {score:.2f}（高度重复），再买利用率会很低")
+    elif score >= 0.5:  # R3
+        level = hit("R3", "谨慎购买",
+                    f"重复度 {score:.2f}（部分重复），建议确认穿着场景后再决定")
+    elif delta["has_clear_function_gap"] and pressure == "high":  # R4
+        level = hit("R4", "建议购买",
+                    basis + "，该二级品类库存压力高，但新品补上了明确的场景/季节/功能缺口")
+    elif ((structure_count == 0 or structure_na) and delta["functional_low"]
+          and pressure == "high"):  # R5
+        level = hit("R5", "不建议购买",
+                    basis + "，结构与功能增量都低，且该二级品类已经饱和")
+    elif pressure == "high" and score < 0.5:  # R6
+        level = hit("R6", "可购买但非刚需",
+                    basis + "，该品类已偏多；新品重复度低、有风格价值，但实用增量有限")
+    elif matchable_count == 0 and closet_size == 0:  # 空衣橱首评
+        level = hit("R8e", "谨慎购买",
+                    "你的衣橱还没有衣物，暂时无法判断这件单品能搭配几套，建议先添加基础款")
+    elif (matchable_count == 0
+          and normalize_category(target.get("category")) == "套装"):  # 套装兜底
+        level = hit("R8s", "谨慎购买",
+                    "套装按整套参与搭配，系统暂不把它与衣橱里其它单品组合枚举，建议结合场合自行判断")
+    elif matchable_count == 0 and gap:  # R8
+        level = hit("R8", "谨慎购买",
+                    "这件单品本身没问题，但衣橱还缺 " + "、".join(gap[:3]) + "，暂时组不出合法搭配")
+    elif matchable_count == 0:  # R8b：事实判定，非数量阈值
+        level = hit("R8b", "不建议购买", "无法与现有衣橱组成合法搭配，买回去大概率闲置")
+    else:  # R9
+        level = hit("R9", "建议购买", "重复度低、品类不过饱和，可正常纳入衣橱")
+
+    # R7 硬约束：用户理由只追加展示文案，绝不进入 level 计算
+    # （既不在上述任何分支条件里，也不修改 level 变量）
+    if user_reasons:
+        reasons.append({
+            "rule_id": "R7",
+            "text": "你填写的理由：" + "、".join(user_reasons) + "（仅记录你的偏好，不影响系统结论）",
+        })
+
+    signals = {
+        "duplicate": {"score": score, "level": duplicate.get("level")},
+        "saturation": {
+            "pressure": pressure,
+            "pressure_ratio": saturation.get("pressure_ratio"),
+            "level1_total": saturation.get("level1_total"),
+            "level2_total": saturation.get("level2_total"),
+            "level2_share": saturation.get("level2_share"),
+            "sample_ok": saturation.get("sample_ok"),
+            # 阶段 4：结论口径可追溯
+            "goal": goal_code,
+            "goal_label": goal_label(goal_code),
+            "high_threshold": goal_config(goal_code)["high"],
+            "medium_threshold": goal_config(goal_code)["medium"],
+        },
+        "structure": {
+            "value": structure_count,
+            "not_applicable": structure_na,
+            "note": "含本品的去重骨架数，仅作诊断，不代表新增价值",
+        },
+        "functional": {
+            "baseline_group": delta.get("baseline_group"),
+            "added_dims": [k for k in _ADDED_KEYS if delta.get(k)],
+            "has_clear_function_gap": delta.get("has_clear_function_gap"),
+            "connectable_core_count": delta.get("connectable_core_count"),
+        },
+        "gap": gap,
+    }
+    return {
+        "level": level,
+        "wardrobe_goal": goal_code,
+        "signals": signals,
+        "reasons": reasons,
+        "user_reasons": list(user_reasons or []),
+        "diagnostics": {
+            "matchable_count": matchable_count,
+            "closet_only_count": closet_only_count,
+            "combo_number_note": "原始组合数已降级为内部诊断，不参与购买结论",
+        },
+    }
+
+
+def _build_suggestion_text(pv: dict, duplicate: dict, saturation: dict,
+                            partner_names: list[str],
+                            wardrobe_gap: list[str]) -> str:
+    """结论文案：用可解释的规则理由 + 库存事实，不再强调「可搭 X 万套」。"""
+    score = float(duplicate.get("score") or 0.0)
+    parts = [f"重复度 {score:.2f}（{duplicate.get('level') or '—'}）"]
+    if saturation.get("level2") and saturation.get("level2_total") is not None:
+        share = saturation.get("level2_share")
+        parts.append(
+            f"衣橱现有 {saturation['level1']} {saturation['level1_total']} 件，"
+            f"其中 {saturation['level2']} {saturation['level2_total']} 件"
+            + (f"（占该一级品类 {share * 100:.0f}%）"
+               if isinstance(share, (int, float)) else "")
         )
-    if matchable_count == 0:
-        if gap:
-            return (
-                "谨慎购买",
-                f"这件单品本身没问题，但你的衣橱在 {temp_text} 下还缺 "
-                f"{'、'.join(gap[:3])}，暂时组不出合法搭配；"
-                f"建议先补齐这些基础款，再买利用率会更高。",
-            )
-        return (
-            "不建议购买",
-            f"在 {temp_text} 下无法与现有衣橱组成合法搭配，买回去大概率闲置；"
-            f"若确实需要，建议先补齐缺失的基础单品。",
+    elif saturation.get("sub_unknown"):
+        parts.append(
+            f"衣橱现有 {saturation['level1']} {saturation['level1_total']} 件"
+            "（二级品类未确认，只按一级品类统计）"
         )
-    if score >= 0.5 or matchable_count < 3:
-        return (
-            "谨慎购买",
-            f"重复度 {score:.2f}（{level}），{temp_text} 下能组成 {matchable_count} 套搭配"
-            + (f"，可与 {partner_text} 搭配" if partners else "")
-            + "，但组合偏少或与已有单品接近，建议确认穿着场景后再决定。",
-        )
-    return (
-        "建议购买",
-        f"重复度 {score:.2f}（{level}），{temp_text} 下能组成 {matchable_count} 套搭配"
-        + (f"，可与 {partner_text} 搭配" if partners else "")
-        + "，利用率较高。",
-    )
+    parts.extend(r["text"] for r in pv["reasons"])
+    if partner_names:
+        parts.append("可与 " + "、".join(partner_names[:3]) + " 搭配")
+    if wardrobe_gap:
+        parts.append("衣橱缺少：" + "、".join(wardrobe_gap[:3]))
+    return "；".join(parts) + "。"
+
+
+# 2026-12-02 阶段 1：旧 _suggestion()（K-PREF-03「重复度<0.5 且 组合数≥3」）
+# 已整体移除。它把 20884 这类组合数直接顶成「建议购买」，是本次升级的
+# 首要根因；结论现由 _purchase_value() 的 R1–R9 有序规则给出。
+# 保留 matchable_count 字段仅为历史记录兼容与内部诊断，不参与结论。
 
 
 @router.post("/evaluate", response_model=schemas.APIResponse)
@@ -414,6 +912,15 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
     user = db.query(User).filter(User.user_id == req.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
+
+    # 阶段 4：衣橱目标。请求里带了就只影响本次（可试不同口径），
+    # 否则跟随用户资料里的长期设置；两者都没有时回落 balanced。
+    goal = resolve_goal(req.wardrobe_goal, getattr(user, "wardrobe_goal", None))
+    goal_source = (
+        "本次指定" if req.wardrobe_goal
+        else ("资料设置" if normalize_wardrobe_goal(getattr(user, "wardrobe_goal", None))
+              else "默认口径")
+    )
 
     target = _build_target(req.target_item)
     rows = db.query(ClothingItem).filter(ClothingItem.user_id == req.user_id).all()
@@ -573,38 +1080,34 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
         "profile_source": profile_source,
     }
 
-    suggestion_level, suggestion = _suggestion(
-        duplicate,
-        matchable_count,
-        partner_names,
-        temp,
-        nearest.get("name"),
-        wardrobe_gap,
+    # ------------------------------------------------------------ 阶段 1：四类字段
+    # 全部由已有的 with_target / closet_only / closet 做 O(n) 后处理，
+    # 不调用任何新的引擎枚举、不修改 engine.py（I1/I2）。
+    # 组合数 matchable_count 从此降级为 diagnostics，不再决定结论（I3/I5）。
+    structure_count, structure_na = _structure_increment(target, with_target)
+    functional_delta = _functional_delta(target, closet, with_target)
+    category_saturation = _category_saturation(target, closet, season, goal=goal)
+    user_reasons = list(req.user_reasons or [])
+    purchase_value = _purchase_value(
+        duplicate=duplicate,
+        self_check=self_check,
+        saturation=category_saturation,
+        delta=functional_delta,
+        structure_count=structure_count,
+        structure_na=structure_na,
+        matchable_count=matchable_count,
+        closet_only_count=len(closet_only),
+        closet_size=len(closet),
+        wardrobe_gap=wardrobe_gap,
+        target=target,
+        user_reasons=user_reasons,
+        goal=goal,
     )
-
-    # 目标单品自身不合理时，结论必须显式降级，不能只说「搭配 0 套」
-    if not self_check["passed"]:
-        suggestion_level = "不建议购买"
-        reasons = "；".join(v["message"] for v in self_check["violations"])
-        suggestion = f"这件单品在当前条件下本身不合适：{reasons}。"
-
-    # 2026-11-22 实测修正：两种「0 套」不代表这件衣服不该买。
-    # ① 空衣橱：问题在还没有衣物，New User 第一印象不该是「买回去闲置」。
-    # ② 套装：引擎枚举把套装当整体，不与其它单品组合，恒 0 套。
-    if self_check["passed"] and matchable_count == 0:
-        if not closet:
-            suggestion_level = "谨慎购买"
-            suggestion = (
-                "你的衣橱还没有衣物，暂时无法判断这件单品能搭配几套。"
-                "建议先添加几件基础款（上装、下装、鞋），再评估会更准。"
-            )
-        elif normalize_category(target["category"]) == "套装":
-            suggestion_level = "谨慎购买"
-            suggestion = (
-                "套装按整套参与搭配，系统暂不把它与衣橱里其它单品组合枚举，"
-                "所以这里显示 0 套；这不代表套装不值得买，"
-                "建议结合场合与季节自行判断。"
-            )
+    suggestion_level = purchase_value["level"]
+    suggestion = _build_suggestion_text(
+        purchase_value, duplicate, category_saturation,
+        partner_names, wardrobe_gap,
+    )
 
     # 城市填了却查不到天气时，明确告知已降级，避免用户误以为是实时天气
     temperature_note = ""
@@ -619,7 +1122,7 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
         "can_match": matchable_count > 0,
         "matchable_count": matchable_count,
         "closet_only_count": len(closet_only),
-        "matchable_count_meaning": "含目标单品的合法搭配套数（不受 Top 截断影响）",
+        "matchable_count_meaning": "含目标单品的合法组合数（仅内部诊断，不参与购买结论；不受 Top 截断影响）",
         "partner_count": len(partner_names),
         "partners": partner_names[:6],
         "duplicate_score": duplicate["score"],
@@ -639,10 +1142,25 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
         "target_check": self_check,
         "wardrobe_gap": wardrobe_gap,
         "outfit_increment": coverage,
+        # 2026-12-02 阶段 1：四类新字段（全部新增，旧记录靠前端 || 兜底）
+        "new_outfit_core_count": structure_count,
+        "new_outfit_core_not_applicable": structure_na,
+        "new_outfit_core_note": "含本品的去重骨架数，仅作诊断，不代表新增价值",
+        "functional_coverage_delta": functional_delta,
+        "category_saturation": category_saturation,
+        # 阶段 4：本次采用的衣橱目标与来源（旧记录无字段，前端直接忽略）
+        "wardrobe_goal": goal,
+        "wardrobe_goal_label": goal_label(goal),
+        "wardrobe_goal_source": goal_source,
+        # 阶段 2：全衣橱功能库存盘点（只展示/诊断，不参与 R1–R9 结论）
+        "functional_inventory": _functional_inventory(target, closet, season),
+        "purchase_value": purchase_value,
         "best_matches": best_matches,
         "rules_basis": {
-            "duplicate": "K-ALG-05 Jaccard；≥0.7 高度重复，0.5~0.7 部分重复，<0.5 可新增",
-            "suggestion": "K-PREF-03；建议购买=重复度<0.5 且 组合数≥3",
+            "duplicate": "K-ALG-05 分层加权；≥0.7 高度重复，0.5~0.7 部分重复，<0.5 可新增",
+            "suggestion": "阶段 1 R1–R9 有序规则；原始组合数已移出结论（仅 diagnostics）",
+            "core_cats": "D1=A：{上装,下装,连衣裙,套装}，排除鞋/外套/配饰；功能组结构增量不适用",
+            "wardrobe_goal": "阶段4：衣橱目标只改 category_saturation.pressure 分档倍率；判重阈值与 R1–R9 规则不变",
         },
     }
 
@@ -652,6 +1170,8 @@ def evaluate(req: schemas.PurchaseEvaluateRequest, request: Request, db: Session
     signature = "|".join(str(x) for x in (
         target.get("name"), target.get("category"), target.get("sub_category"),
         target.get("color"), req.season, req.temperature, req.city,
+        "|".join(user_reasons),  # 理由不同视为不同评估，避免覆盖掉用户的填写
+        goal,  # 阶段4：目标不同视为不同口径的评估，避免旧结论被覆盖
     ))
     context = result_data["eval_context"]
     existing = (

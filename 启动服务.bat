@@ -9,7 +9,7 @@ echo   启动中... 请稍等，看到 "Uvicorn running" 就是好了
 echo ================================================
 echo.
 
-"C:\Users\86151\.workbuddy\binaries\python\versions\3.13.12\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8300
+"C:\Users\86151\.workbuddy\binaries\python\versions\3.13.12\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8300 --workers 4
 
 echo.
 echo 服务已停止。按任意键关闭窗口。

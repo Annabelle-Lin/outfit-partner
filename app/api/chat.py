@@ -6,12 +6,16 @@ POST /chat/{session_id}/message   发送消息
 GET  /chat/{session_id}           获取会话状态
 POST /chat/{session_id}/end       结束会话
 """
+import copy
+import hashlib
 import json
+import os
 import logging
 import re
 import threading
 import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,7 +23,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import null as sql_null
 from sqlalchemy.orm import Session
 
-from app import config, schemas, security, utils
+from app import config, schemas, security, utils, recommend_cache
 from app.agent.engine import RecommendContext, outfit_core_signature
 from app.api.weather import _fetch_weather, _fetch_forecast, forecast_summary, _CITY_COORDS, _geocode_city
 from app.agent.kb import KnowledgeIndex
@@ -30,6 +34,111 @@ from app.db import (ChatMessage, ChatSession, ClothingItem, FashionInspo,
                     OutfitRecord, User, get_db)
 
 router = APIRouter()
+
+# ---------- 首页今日穿搭：短 TTL 进程内结果缓存（P0 性能优化） ----------
+# 首页每次进入/刷新/切城市都会新建 session 并完整跑一次推荐引擎（实测 ~27s：
+# 95 件衣橱枚举 134 万组合、21 万套全量打分）。天气本身有 30 分钟 TTL，
+# 衣橱和画像在分钟级基本不变，缓存 8 分钟足以挡住同一首页的重复计算。
+# 只缓存最干净的首屏请求：scene=home、无临时偏好、无已展示/否定记录、
+# constraints 里除 scene 外没有其它业务键。任何带会话状态的推荐都不缓存。
+_HOME_RECOMMEND_TTL = 8 * 60
+_HOME_RECOMMEND_MAX = 128
+_RECOMMEND_REPLY_TIMEOUT = 8.0
+_HOME_RECOMMEND_CACHE: dict[tuple, tuple[float, list, str]] = {}
+_HOME_CACHE_LOCK = threading.Lock()
+
+
+def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSession,
+                    user: User, profile: dict, temp_pref: dict) -> tuple | None:
+    """构造首页推荐缓存键；不满足纯净条件时返回 None（不缓存）。"""
+    cons = session.constraints or {}
+    if set(cons) - {"scene"}:
+        return None
+    if session.shown_outfit_ids or cons.get("rejected_cores"):
+        return None
+    if temp_pref:
+        return None
+    wardrobe = "|".join(
+        f"{i.item_id}:{getattr(i, 'updated_at', '')}"
+        for i in sorted(items, key=lambda x: x.item_id)
+    )
+    long_term_prefs = {
+        "color": user.pref_color, "style": user.pref_style,
+        "comfort": user.pref_comfort, "occasion": user.pref_occasion,
+        "fabric": user.pref_fabric,
+    }
+    return (
+        user_id,
+        hashlib.md5(wardrobe.encode("utf-8")).hexdigest(),
+        session.weather_temp,
+        getattr(session, "weather_temp_min", None),
+        getattr(session, "weather_temp_max", None),
+        session.weather_rain,
+        getattr(session, "weather_rain_prob", None),
+        session.weather_city,
+        user.body_shape or "",
+        getattr(user, "wardrobe_goal", "") or "",
+        json.dumps(profile, sort_keys=True, ensure_ascii=False, default=str),
+        json.dumps(long_term_prefs, sort_keys=True, ensure_ascii=False, default=str),
+    )
+
+
+def _dialogue_cache_key(session: ChatSession, items: list[ClothingItem], user: User,
+                        profile: dict, profile_source: str, temp_pref: dict) -> tuple | None:
+    """AI 对话推荐缓存键（2026-12-03）。
+
+    与首页不同，对话是「有状态」的：shown/rejected/temp_pref/occasion/travel/
+    locked_outfit 等都会改变引擎结果，因此全部纳入 key；user_id 与衣橱摘要
+    保证不跨用户串缓存。
+
+    故意不纳入 user_text / history：**文案不缓存**，命中时仍按本轮输入重新
+    生成（见 _run_recommend 的 content is None 分支）。这样多人同时问同一句
+    能共享 2.75s 的引擎结果，又不会把 A 的文案答给 B。
+    """
+    cons = session.constraints or {}
+    if cons.get("scene") == "home":
+        return None  # 首页走 _home_cache_key，两条语义隔离
+    wardrobe = "|".join(
+        f"{i.item_id}:{getattr(i, 'updated_at', '')}"
+        for i in sorted(items, key=lambda x: x.item_id)
+    )
+    long_term_prefs = {
+        "color": user.pref_color, "style": user.pref_style,
+        "comfort": user.pref_comfort, "occasion": user.pref_occasion,
+        "fabric": user.pref_fabric,
+    }
+    return (
+        "__dialogue__",                     # 哨兵：任何真实 user_id 都不会撞上
+        session.user_id,
+        hashlib.md5(wardrobe.encode("utf-8")).hexdigest(),
+        session.occasion or "",
+        session.weather_temp,
+        getattr(session, "weather_temp_min", None),
+        getattr(session, "weather_temp_max", None),
+        session.weather_rain,
+        getattr(session, "weather_rain_prob", None),
+        session.weather_city,
+        json.dumps(temp_pref or {}, sort_keys=True, ensure_ascii=False, default=str),
+        # 引擎只把 shown 当集合用（set(shown_outfit_ids)），排序保证语义相同
+        "|".join(sorted(session.shown_outfit_ids or [])),
+        json.dumps(cons, sort_keys=True, ensure_ascii=False, default=str),
+        user.body_shape or "",
+        getattr(user, "wardrobe_goal", "") or "",
+        json.dumps(profile, sort_keys=True, ensure_ascii=False, default=str),
+        json.dumps(long_term_prefs, sort_keys=True, ensure_ascii=False, default=str),
+        profile_source or "",
+    )
+
+
+def _home_cache_get(key: tuple) -> tuple[list, str] | None:
+    """P0.5：改走跨进程 SQLite 共享缓存；命中即为深拷贝（JSON 反序列化），
+    调用方可安全改写 outfit_id/理由而不污染缓存原件。"""
+    return recommend_cache.get(key)
+
+
+def _home_cache_put(key: tuple, outfits: list, content: str) -> None:
+    """P0.5：写入共享缓存。"""
+    recommend_cache.put(key, outfits, content)
 
 
 def _message_outfits(m: ChatMessage) -> list:
@@ -1570,21 +1679,9 @@ def _last_recommended_cores(db: Session, session_id: str, exclude_message_id: st
     return cores
 
 
-def _run_recommend(db: Session, request: Request, session: ChatSession, user: User,
-                   deduct: int | None = None, user_text: str = "",
-                   llm_timeout: float | None = None) -> tuple[list, str]:
-    """推荐主链路：拉衣橱 -> 引擎推荐 -> 更新会话 -> 持久化方案快照。
-
-    返回 (outfits, content)。deduct 为本次消耗的剩余次数，统一由本函数扣减
-    （1.3-E：调用方只传 cost，避免 reject 扣减散落在调用方导致漏扣）。
-    """
-    if deduct is None:
-        deduct = config.CHAT_COST_RECOMMEND
-    items = db.query(ClothingItem).filter(ClothingItem.user_id == session.user_id).all()
-    if not items:
-        return [], "衣橱还是空的，先去「衣物管理」添加几件单品吧。"
-
-    item_dicts = [{
+def _items_to_dicts(items: list[ClothingItem]) -> list[dict]:
+    """ClothingItem 行 → 引擎输入字典。主链路与启动预热共用，避免口径漂移。"""
+    return [{
         "item_id": i.item_id,
         "name": i.name,
         "category": i.category,
@@ -1603,17 +1700,13 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         "tags": i.tags or [],
     } for i in items]
 
-    engine = request.app.state.engine
-    recommendation_profile, profile_source = utils.recommendation_profile(
-        user.profile_prefs or {}, user.styles or [], item_dicts
-    )
-    # 首页今日穿搭（scene=home）：天气驱动、完全不带场合。
-    # ctx.occasion 置空后，引擎里所有场合分支（F003/F004 硬过滤、S016 正式度
-    # 加减分、「符合XX场景」理由点）自然全部失效，只剩天气/偏好/身材规则。
-    # AI 对话推荐不带 scene 标记，仍按「场合 + 天气」原机制工作。
+
+def _build_recommend_ctx(session: ChatSession, user: User, item_dicts: list[dict],
+                         recommendation_profile: dict, profile_source: str) -> RecommendContext:
+    """构造推荐上下文。首页 scene=home 时 occasion 置空（天气驱动）。主链路与预热共用。"""
     _effective_occasion = ("" if (session.constraints or {}).get("scene") == "home"
                            else session.occasion)
-    ctx = RecommendContext(
+    return RecommendContext(
         user_id=session.user_id,
         occasion=_effective_occasion,
         weather_temp=session.weather_temp,
@@ -1637,10 +1730,67 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         user_profile=recommendation_profile,
         profile_source=profile_source,
     )
+
+
+def _run_recommend(db: Session, request: Request, session: ChatSession, user: User,
+                   deduct: int | None = None, user_text: str = "",
+                   llm_timeout: float | None = None) -> tuple[list, str]:
+    """推荐主链路：拉衣橱 -> 引擎推荐 -> 更新会话 -> 持久化方案快照。
+
+    返回 (outfits, content)。deduct 为本次消耗的剩余次数，统一由本函数扣减
+    （1.3-E：调用方只传 cost，避免 reject 扣减散落在调用方导致漏扣）。
+    """
+    if deduct is None:
+        deduct = config.CHAT_COST_RECOMMEND
+    items = db.query(ClothingItem).filter(ClothingItem.user_id == session.user_id).all()
+    if not items:
+        return [], "衣橱还是空的，先去「衣物管理」添加几件单品吧。"
+
+    item_dicts = _items_to_dicts(items)
+
+    engine = request.app.state.engine
+    recommendation_profile, profile_source = utils.recommendation_profile(
+        user.profile_prefs or {}, user.styles or [], item_dicts
+    )
+    # 首页今日穿搭（scene=home）：天气驱动、完全不带场合。
+    # ctx.occasion 置空后，引擎里所有场合分支（F003/F004 硬过滤、S016 正式度
+    # 加减分、「符合XX场景」理由点）自然全部失效，只剩天气/偏好/身材规则。
+    # AI 对话推荐不带 scene 标记，仍按「场合 + 天气」原机制工作。
+    ctx = _build_recommend_ctx(session, user, item_dicts,
+                               recommendation_profile, profile_source)
+    # 缓存：首页复用「结果 + 文案」，对话只复用「引擎结果」（文案按本轮输入重生成）。
+    # 两条 key 用不同哨兵隔离，且覆盖全部会影响 ctx 的会话/用户/衣橱状态。
+    _is_home = (session.constraints or {}).get("scene") == "home"
+    _cache_key = (
+        _home_cache_key(session.user_id, items, session, user,
+                        recommendation_profile, ctx.temp_pref)
+        if _is_home else
+        _dialogue_cache_key(session, items, user, recommendation_profile,
+                            profile_source, ctx.temp_pref)
+    )
+    _cached = _home_cache_get(_cache_key) if _cache_key else None
+    # P0.5 singleflight：miss 时先抢文件级占位，只有一个进程真正跑引擎；
+    # 其余并发请求短暂等待缓存落地，超时则降级各自计算（避免长时间阻塞）。
+    _owner = None
+    if _cache_key and _cached is None:
+        _owner = f"{os.getpid()}:{utils.gen_id('c')}"
+        if not recommend_cache.try_own(_cache_key, _owner):
+            _owner = None  # 别人在算，不占坑
+            _cached = recommend_cache.wait_for(_cache_key)
+
     _engine_t0 = time.perf_counter()
-    result = engine.recommend(ctx, item_dicts)
-    _engine_ms = round((time.perf_counter() - _engine_t0) * 1000, 1)
-    outfits = result.get("outfits", [])
+    if _cached is not None:
+        outfits, cached_content = _cached
+        # 对话文案带 user_text / 上一轮 history 语义，绝不能复用别人的回答；
+        # 置 None 让下方按本轮上下文重新生成（首页才整段复用）。
+        content = cached_content if _is_home else None
+        result = {}
+        _engine_ms = 0.0
+    else:
+        result = engine.recommend(ctx, item_dicts)
+        _engine_ms = round((time.perf_counter() - _engine_t0) * 1000, 1)
+        outfits = result.get("outfits", [])
+        content = None
 
     # 更新会话：扣减剩余次数、记录已展示
     session.remaining_count = max(0, session.remaining_count - deduct)
@@ -1682,20 +1832,32 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         if (i.category == "配饰" or i.sub_category in ("帽子", "围巾", "腰带", "包包", "首饰"))
         and (i.name or "").strip()
     ]
-    # 1.2：把上一轮对话带给模型，避免「换成裙子」时丢失前文语境
-    history = _recent_history(db, session.session_id)
-    _llm_t0 = time.perf_counter()
-    content = llm_reply(user_text, weather_info, outfits, history=history,
-                        accessories=accessories,
-                        timeout=llm_timeout) if outfits else None
-    _llm_ms = round((time.perf_counter() - _llm_t0) * 1000, 1)
+    if content is None:
+        # 1.2：把上一轮对话带给模型，避免「换成裙子」时丢失前文语境
+        history = _recent_history(db, session.session_id)
+        _reply_timeout = llm_timeout
+        if _reply_timeout is None or not (session.constraints or {}).get("travel"):
+            # 普通推荐文案 8 秒封顶。原 25 秒上限叠加在 27 秒引擎之后，
+            # 是「卡片问题」体感最慢的一段；超时/失败由下方模板兜底，卡片内容不变。
+            # 旅游场景传入的是总预算剩余时间，保留原逻辑不动。
+            _reply_timeout = min(
+                _reply_timeout if _reply_timeout is not None else config.LLM_TIMEOUT,
+                _RECOMMEND_REPLY_TIMEOUT)
+        _llm_t0 = time.perf_counter()
+        content = llm_reply(user_text, weather_info, outfits, history=history,
+                            accessories=accessories,
+                            timeout=_reply_timeout) if outfits else None
+        _llm_ms = round((time.perf_counter() - _llm_t0) * 1000, 1)
+    else:
+        _llm_ms = 0.0
     # 诊断只进结构化日志：session.constraints 是业务状态，不塞计时数据。
     _RECOMMEND_LOG.info(
-        "recommend_stage session=%s scene=%s items=%d engine_ms=%s llm_ms=%s outfits=%d",
+        "recommend_stage session=%s scene=%s items=%d engine_ms=%s llm_ms=%s outfits=%d cache=%s",
         session.session_id, (session.constraints or {}).get("scene", "chat"),
         len(item_dicts), _engine_ms, _llm_ms, len(outfits),
+        "hit" if _cached is not None else "miss",
     )
-    if _engine_ms > 8000:
+    if _cached is None and _engine_ms > 8000:
         _RECOMMEND_LOG.warning(
             "recommend_slow session=%s engine_ms=%s items=%d — 组合枚举/硬过滤耗时过高",
             session.session_id, _engine_ms, len(item_dicts),
@@ -1726,6 +1888,14 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         _label = _travel.get("departure_label") or ""
         if _label and _label not in content:
             content = f"这是按{_label}的天气给你搭的。\n\n" + content
+    # 缓存必须写最终文案：LLM 失败时模板兜底在上方才生成，提前写会存进空 content。
+    # 只有持有占位的计算者写缓存；无论成功失败都释放占位，别让并发方白等整个 lease。
+    if _owner is not None:
+        try:
+            if _cache_key and content and outfits:
+                _home_cache_put(_cache_key, outfits, content)
+        finally:
+            recommend_cache.release(_cache_key, _owner)
     return outfits, content
 
 
@@ -1865,6 +2035,97 @@ def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> N
     except Exception:
         # 天气刷新失败不影响主链路：保留会话原有天气，引擎按已知/默认处理
         pass
+
+
+def warm_home_cache(user_id: str | None = None) -> dict:
+    """P0.5 启动预热：为指定用户（默认演示账号）预跑一次首页推荐并写入共享缓存。
+
+    只在后台线程调用，不阻塞服务就绪；不创建 ChatSession、不写任何业务表，
+    只复用与首页完全相同的天气/衣橱/画像口径构造 key 与 ctx，避免污染会话状态。
+    天气取不到时跳过（不编造温度），缓存未命中时下一次真实请求照常计算。
+    """
+    stat = {"user_id": user_id, "status": "skip", "outfits": 0}
+    if not recommend_cache.ENABLED:
+        stat["reason"] = "cache_disabled"
+        return stat
+    db = None
+    try:
+        from app.db import SessionLocal
+        db = SessionLocal()
+        if user_id:
+            user = db.query(User).filter(User.user_id == user_id).first()
+        else:
+            # 优先演示账号（与 seed_demo 的 username 对齐）；本地未跑 seed 时
+            # 退而预热有衣橱的真实用户，避免预热形同虚设。
+            user = db.query(User).filter(User.username == "wardrobe_demo").first()
+            if not user:
+                user = (db.query(User)
+                        .join(ClothingItem, ClothingItem.user_id == User.user_id)
+                        .order_by(ClothingItem.updated_at.desc()).first())
+        if not user:
+            stat["reason"] = "no_user"
+            return stat
+        stat["user_id"] = user.user_id
+        city = (getattr(user, "city", "") or "").strip()
+        if not city:
+            stat["reason"] = "no_city"
+            return stat
+        # 与首页 create_session 同源：_fetch_weather(city) 的缓存快照
+        data = _fetch_weather(city)
+        if not data or data.get("temp") is None:
+            stat["reason"] = "weather_unavailable"
+            return stat
+        items = db.query(ClothingItem).filter(ClothingItem.user_id == user.user_id).all()
+        if not items:
+            stat["reason"] = "empty_wardrobe"
+            return stat
+        item_dicts = _items_to_dicts(items)
+        profile, source = utils.recommendation_profile(
+            user.profile_prefs or {}, user.styles or [], item_dicts)
+        # 构造与首页一致的伪 session（不落库）：scene=home、无临时偏好、shown 为空
+        pseudo = SimpleNamespace(
+            user_id=user.user_id,
+            constraints={"scene": "home"},
+            shown_outfit_ids=[],
+            weather_temp=data.get("temp"),
+            weather_temp_min=data.get("temp_min"),
+            weather_temp_max=data.get("temp_max"),
+            weather_rain=data.get("rain") or "未知",
+            weather_rain_prob=data.get("rain_probability"),
+            weather_city=data.get("city") or city,
+            temp_pref_color="",
+            temp_pref_style="",
+            occasion="",
+        )
+        key = _home_cache_key(user.user_id, items, pseudo, user, profile, {})
+        if key is None:
+            stat["reason"] = "key_rejected"
+            return stat
+        # 已命中则不重复跑 28s 引擎
+        if _home_cache_get(key) is not None:
+            stat["status"] = "already_cached"
+            return stat
+        ctx = _build_recommend_ctx(pseudo, user, item_dicts, profile, source)
+        from app.agent.engine import RecommendEngine, rule_repo as _rule_repo
+        _rule_repo.load()
+        eng = RecommendEngine(_rule_repo)
+        result = eng.recommend(ctx, item_dicts)
+        outfits = result.get("outfits", [])
+        content = f"为你推荐 {len(outfits)} 套搭配：" if outfits else "暂时没有满足条件的搭配。"
+        _home_cache_put(key, outfits, content)
+        stat.update(status="ok", outfits=len(outfits))
+        _RECOMMEND_LOG.info("home_cache_warm user=%s city=%s outfits=%d",
+                            user.user_id, city, len(outfits))
+    except Exception as e:
+        stat.update(status="error", reason=str(e)[:120])
+        _RECOMMEND_LOG.warning("home_cache_warm failed: %s", e)
+    finally:
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
+    return stat
 
 
 @router.post("/session", response_model=schemas.APIResponse)
