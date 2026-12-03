@@ -1777,6 +1777,15 @@ class RecommendEngine:
             diff = degrees - need
             if temp > COMFORT_TEMP:
                 head = f"气温 {temp}°C 高于 26°C，按清凉夏装标准挑选轻薄单品。"
+            elif temp < LOW_TEMP_LINEAR_BOUNDARY:
+                # 低温区：need 为「本衣橱可达上限」的收敛值，达标 ≠ 真的暖和。
+                # 必须按实际体感播报，不能再说「贴近 26℃ 舒适线」。
+                label = self._feel_label(total)
+                if label == "舒适":
+                    head = f"气温 {temp}°C，衣物折算约 {degrees:g}°C，体感约 {total:g}°C，接近舒适。"
+                else:
+                    head = (f"气温 {temp}°C，衣物折算约 {degrees:g}°C，体感约 {total:g}°C，依然{label}；"
+                            "这是当前衣橱能达到的较厚搭配，建议补充羽绒服、厚毛衣等保暖单品。")
             elif abs(diff) <= 1.0:
                 head = f"气温 {temp}°C，衣物折算约 {degrees:g}°C，相加 {total:g}°C 贴近 26°C 舒适线。"
             elif diff > 0:
@@ -1859,7 +1868,9 @@ class RecommendEngine:
         else:
             summary += "适合日常"
         if temp is not None:
-            summary += f"，{temp}°C 穿着舒适。"
+            # 摘要按真实体感分级，不再无脑承诺「穿着舒适」。
+            feel_total = round(float(temp) + degrees, 1)
+            summary += f"，{temp}°C 体感约 {feel_total:g}°C，{self._feel_label(feel_total)}。"
         else:
             summary += "（未取到实时天气，按常规厚度搭配）。"
 
@@ -1913,6 +1924,23 @@ class RecommendEngine:
             return raw
         # 11℃ 时 15.0；每低 1℃ 只再加 0.2℃，5℃ 约 16.2、-5℃ 约 18.2
         return round(LOW_TEMP_NEED_BASE + (LOW_TEMP_LINEAR_BOUNDARY - t) * LOW_TEMP_SLOPE, 1)
+
+    @staticmethod
+    def _feel_label(total: float) -> str:
+        """按「气温 + 衣物折算」的体感温度诚实分级，绝不无脑承诺「舒适」。
+
+        低温区（< 11℃）衣物折算上限受衣橱结构限制，`total` 可能只有 13~19℃，
+        此时必须直说「偏冷/偏凉」，不能把收敛后的 need 达标说成贴近 26℃ 舒适线。
+        温和区（24≤total<30）本就接近 26℃，仍标「舒适」；≥30℃ 标「偏热」，
+        避免高温天摘要又说「舒适」。
+        """
+        if total >= 30.0:
+            return "偏热"
+        if total >= 24.0:
+            return "舒适"
+        if total >= 18.0:
+            return "偏凉"
+        return "偏冷"
 
     @staticmethod
     def _target_warmth(temp: float) -> float:
@@ -2306,9 +2334,14 @@ class RecommendEngine:
 
         new_deg = sum(_item_degrees(it) for it in new_items if _counts_for_warmth(it))
         if temp is not None:
+            # 低温区同样按真实体感播报，不能把收敛后的 target 达标说成「贴近 26℃」。
+            new_total = round(float(temp) + new_deg, 1)
+            if float(temp) < LOW_TEMP_LINEAR_BOUNDARY:
+                tail = f"体感约 {new_total:g}°C，{self._feel_label(new_total)}"
+            else:
+                tail = ('贴近 26℃ 舒适线' if abs(new_deg - target) <= 1 else '保暖量有偏差')
             points = [{"type": "weather",
-                       "text": f"气温 {temp}°C，替换后衣物折算 {new_deg:g}°C（目标 {target:g}°C），"
-                               f"{'贴近 26℃ 舒适线' if abs(new_deg - target) <= 1 else '保暖量有偏差'}。",
+                       "text": f"气温 {temp}°C，替换后衣物折算 {new_deg:g}°C（目标 {target:g}°C），{tail}。",
                        "rule_id": "S008"}]
         else:
             points = [{"type": "weather",
