@@ -239,6 +239,16 @@ def _rain_desc(precipitation: float, rain_prob: float | None) -> str:
     return "大雨"
 
 
+def _num_or_none(value):
+    """天气接口偶发返回 null/字符串；脏值按未知处理，不让气候修正打断推荐。"""
+    if value is None or value == "":
+        return None
+    try:
+        return round(float(value), 1)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_forecast(city: str, data: dict) -> dict | None:
     """把 Open-Meteo forecast 响应解析成前端/推荐共用的天气快照。"""
     current = data.get("current") or {}
@@ -269,6 +279,11 @@ def _parse_forecast(city: str, data: dict) -> dict | None:
         "weather_code": None if weather_code is None else int(weather_code),
         "rain": _rain_desc(float(precipitation), rain_prob),
         "rain_probability": rain_prob,
+        # 地域气候修正（灰度）：湿冷/大风/体感温度，缺省 None 表示未知不折算。
+        "humidity": _num_or_none(current.get("relative_humidity_2m")),
+        "wind_kmh": _num_or_none(current.get("wind_speed_10m")),
+        "apparent_temp": _num_or_none(current.get("apparent_temperature")),
+        "latitude": _num_or_none(data.get("latitude")),
         "source": "open-meteo",
         "fetched_at": time.strftime("%m-%d %H:%M"),
     }
@@ -295,7 +310,8 @@ def _fetch_weather(city: str, timeout: float | None = None) -> dict | None:
             params={
                 "latitude": lat,
                 "longitude": lon,
-                "current": "temperature_2m,precipitation,weather_code",
+                "current": "temperature_2m,precipitation,weather_code,"
+                           "relative_humidity_2m,apparent_temperature,wind_speed_10m",
                 "daily": "temperature_2m_max,temperature_2m_min,weather_code",
                 "hourly": "precipitation_probability",
                 "forecast_days": 1,
@@ -334,7 +350,8 @@ def _fetch_weather_batch(cities: list[str], timeout: float | None = None) -> dic
             params={
                 "latitude": ",".join(str(v[0]) for v in coord_map.values()),
                 "longitude": ",".join(str(v[1]) for v in coord_map.values()),
-                "current": "temperature_2m,precipitation,weather_code",
+                "current": "temperature_2m,precipitation,weather_code,"
+                           "relative_humidity_2m,apparent_temperature,wind_speed_10m",
                 "daily": "temperature_2m_max,temperature_2m_min,weather_code",
                 "hourly": "precipitation_probability",
                 "forecast_days": 1,
@@ -368,6 +385,18 @@ def _store_weather(city: str, data: dict) -> None:
         _cache[city] = (time.time(), data)
         _fail_cache.pop(city, None)
     _save_persistent_cache()
+
+
+def cached_weather(city: str) -> dict | None:
+    """只读取内存里的同城天气快照，不触发外网。
+
+    前端传来的 payload 可能只有温度（老前端），气候维度从这里补齐；
+    缓存没有就返回 None，由调用方回落到城市纬度，绝不为补参数打外网。
+    """
+    city = (city or "").strip()
+    with _CACHE_LOCK:
+        hit = _cache.get(city)
+    return hit[1] if hit else None
 
 
 def prefetch_city(city: str, force: bool = False) -> bool:
@@ -480,19 +509,25 @@ def _fetch_forecast_remote(city: str, days: int, timeout: float) -> dict | None:
                 "latitude": lat,
                 "longitude": lon,
                 "daily": "temperature_2m_max,temperature_2m_min,"
-                         "precipitation_probability_max,weather_code",
+                         "precipitation_probability_max,weather_code,"
+                         # 地域气候修正（灰度）：体感温度 + 最大风速；
+                         # Open-Meteo daily 不提供平均湿度，湿度维度仅实时天气有。
+                         "apparent_temperature_mean,wind_speed_10m_max",
                 "forecast_days": days,
                 "timezone": "Asia/Shanghai",
             },
             timeout=timeout,
         )
         resp.raise_for_status()
-        daily = (resp.json().get("daily") or {})
+        payload = resp.json()
+        daily = (payload.get("daily") or {})
         dates = daily.get("time") or []
         t_max = daily.get("temperature_2m_max") or []
         t_min = daily.get("temperature_2m_min") or []
         probs = daily.get("precipitation_probability_max") or []
         codes = daily.get("weather_code") or []
+        apparent = daily.get("apparent_temperature_mean") or []
+        winds = daily.get("wind_speed_10m_max") or []
         if not dates or not t_max or not t_min:
             _mark_fail(fail_key)
             return None
@@ -507,9 +542,13 @@ def _fetch_forecast_remote(city: str, days: int, timeout: float) -> dict | None:
                 "temp_min": round(float(lo), 1) if lo is not None else None,
                 "rain_probability": prob,
                 "weather_code": int(codes[i]) if i < len(codes) and codes[i] is not None else None,
+                "apparent_temp": _num_or_none(apparent[i]) if i < len(apparent) else None,
+                "wind_kmh": _num_or_none(winds[i]) if i < len(winds) else None,
             })
         _fail_cache.pop(fail_key, None)  # 成功即清熔断，网络恢复后立即生效
-        return {"city": city, "days": out_days, "source": "open-meteo-forecast"}
+        return {"city": city, "days": out_days,
+                "latitude": _num_or_none(payload.get("latitude")),
+                "source": "open-meteo-forecast"}
     except Exception:
         _mark_fail(fail_key)
         return None
@@ -575,6 +614,8 @@ def forecast_summary(forecast: dict, days: int | None = None) -> dict | None:
     probs = [d.get("rain_probability") for d in day_list if d.get("rain_probability") is not None]
     rain_prob = max(probs) if probs else None
     rain = "有降雨" if (rain_prob is not None and rain_prob >= 50) else "无降雨"
+    apparents = [d.get("apparent_temp") for d in day_list if d.get("apparent_temp") is not None]
+    winds = [d.get("wind_kmh") for d in day_list if d.get("wind_kmh") is not None]
     return {
         "city": forecast.get("city", ""),
         "temp": rep,
@@ -582,6 +623,10 @@ def forecast_summary(forecast: dict, days: int | None = None) -> dict | None:
         "temp_max": t_max,
         "rain": rain,
         "rain_probability": rain_prob,
+        # 地域气候修正（灰度）：体感取均值、风速取期间最大值，均允许未知。
+        "apparent_temp": round(sum(apparents) / len(apparents), 1) if apparents else None,
+        "wind_kmh": max(winds) if winds else None,
+        "latitude": forecast.get("latitude"),
         "source": forecast.get("source", "open-meteo-forecast"),
         "day_count": len(day_list),
         "start_date": day_list[0].get("date"),

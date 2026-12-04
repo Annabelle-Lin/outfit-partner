@@ -12,6 +12,8 @@
     ≥30/36、空结果诊断一致、完整枚举拒绝统计逐字节一致；过程拒绝统计随
     候选集收缩，不再逐字节比较。质量下界另由 test_core_bucket_quality.py 锁。
   - ENGINE_CORE_BUCKET=0（全量回退路径）：原 12/12 逐字节契约不变。
+  - ENGINE_LAYERING 在本脚本内写死 0：叠穿上线前的老契约逐字节锁死，
+    叠穿逻辑由 test_layering.py 单独验收（2026-12-03 Vivian 拍板）。
 
 用法（项目根目录）：
     PYTHONPATH=. C:/Python311/python.exe scripts/test_recommend_equivalence.py --save
@@ -30,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 
 os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["ZHIPU_API_KEY"] = ""
+os.environ["ENGINE_LAYERING"] = "0"  # 老契约写死关闭；叠穿由 test_layering.py 单独测
 os.environ.setdefault(
     "DATABASE_URL", "sqlite:///" + os.path.join(tempfile.mkdtemp(), "equiv.db"))
 

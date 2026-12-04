@@ -22,10 +22,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import null as sql_null
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app import config, schemas, security, utils, recommend_cache
+from app.agent import climate
 from app.agent.engine import RecommendContext, outfit_core_signature
-from app.api.weather import _fetch_weather, _fetch_forecast, forecast_summary, _CITY_COORDS, _geocode_city
+from app.api.weather import (_fetch_weather, _fetch_forecast, forecast_summary,
+                             cached_weather, _CITY_COORDS, _geocode_city)
 from app.agent.kb import KnowledgeIndex
 from app.agent.llm import (ask, classify_intent, check_domain, classify, weather_reply,
                            reply as llm_reply, trend as llm_trend, normalize_answer_text)
@@ -35,24 +38,20 @@ from app.db import (ChatMessage, ChatSession, ClothingItem, FashionInspo,
 
 router = APIRouter()
 
-# ---------- 首页今日穿搭：短 TTL 进程内结果缓存（P0 性能优化） ----------
-# 首页每次进入/刷新/切城市都会新建 session 并完整跑一次推荐引擎（实测 ~27s：
-# 95 件衣橱枚举 134 万组合、21 万套全量打分）。天气本身有 30 分钟 TTL，
-# 衣橱和画像在分钟级基本不变，缓存 8 分钟足以挡住同一首页的重复计算。
-# 只缓存最干净的首屏请求：scene=home、无临时偏好、无已展示/否定记录、
-# constraints 里除 scene 外没有其它业务键。任何带会话状态的推荐都不缓存。
-_HOME_RECOMMEND_TTL = 8 * 60
-_HOME_RECOMMEND_MAX = 128
+# ---------- 推荐缓存键（P0.5 起缓存落 SQLite 共享，见 recommend_cache.py） ----------
+# 这里只构造两种语义隔离的 key：首页只缓存最干净的首屏请求（scene=home、
+# 无临时偏好、无已展示/否定记录、constraints 除 scene/climate 外无业务键）；
+# 对话 key 覆盖全部会话状态，但文案按本轮输入重生成。
 _RECOMMEND_REPLY_TIMEOUT = 8.0
-_HOME_RECOMMEND_CACHE: dict[tuple, tuple[float, list, str]] = {}
-_HOME_CACHE_LOCK = threading.Lock()
 
 
 def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSession,
                     user: User, profile: dict, temp_pref: dict) -> tuple | None:
     """构造首页推荐缓存键；不满足纯净条件时返回 None（不缓存）。"""
     cons = session.constraints or {}
-    if set(cons) - {"scene"}:
+    # 气候快照是灰度期的天气派生数据，不是会话业务状态；允许它存在，
+    # 但必须作为 key 的一部分，否则同城不同湿度/风速会串缓存。
+    if set(cons) - {"scene", "climate"}:
         return None
     if session.shown_outfit_ids or cons.get("rejected_cores"):
         return None
@@ -76,6 +75,7 @@ def _home_cache_key(user_id: str, items: list[ClothingItem], session: ChatSessio
         session.weather_rain,
         getattr(session, "weather_rain_prob", None),
         session.weather_city,
+        json.dumps(cons.get("climate") or {}, sort_keys=True, ensure_ascii=False, default=str),
         user.body_shape or "",
         getattr(user, "wardrobe_goal", "") or "",
         json.dumps(profile, sort_keys=True, ensure_ascii=False, default=str),
@@ -403,12 +403,61 @@ def _clarify_response(session: ChatSession, needs: list[str] | None = None) -> d
     }
 
 
-def _travel_clarify_response(session: ChatSession, text: str = "") -> dict:
-    """旅游场景缺目的地时反问：去哪个城市、玩几天。"""
+def _is_business_trip(occasion: str | None) -> bool:
+    """出差是出行场合，但不能用当前城市天气硬套——必须问目的地。"""
+    return "出差" in (occasion or "")
+
+
+def _local_city_of(session: ChatSession, user) -> str:
+    """用户资料城市优先，其次会话天气城市（首页预览已带本地天气）。"""
+    return ((getattr(user, "city", "") or getattr(session, "weather_city", "") or "").strip())
+
+
+def _is_local_destination_answer(text: str, session: ChatSession, user) -> bool:
+    """「就本地出差 / 不去外地 / 直接说本地城市」= 不出城，按本地天气继续。
+
+    只对出差生效：旅游问「去哪玩」时答本地不符合语义，保持原旅游链路不动。
+    """
+    if not _is_business_trip(session.occasion):
+        return False
+    t = (text or "").strip()
+    if any(w in t for w in ("本地", "本市", "同城", "不去外地", "没去外地",
+                            "不出城", "没出城", "就在本地", "就本地")):
+        return True
+    city = _extract_dest_city(t)
+    local = _local_city_of(session, user)
+    return bool(city and local and city == local)
+
+
+def _finish_local_destination(session: ChatSession, user) -> None:
+    """本地出差收口：清掉等待态，保持出差场合，沿用本地天气。"""
+    local = _local_city_of(session, user) or "本地"
+    if local != "本地":
+        session.weather_city = local
+    _set_constraint(session, "travel_pending", False)
+    _set_constraint(session, "destination_pending", False)
+    _set_constraint(session, "destination_confirmed", True)
+    _set_constraint(session, "destination", local)
+    _set_constraint(session, "destination_is_local", True)
+    _set_constraint(session, "occasion_confirmed", True)
+    _pop_constraint(session, "waiting_slots")
+    _pop_constraint(session, "clarify_pending")
+
+
+def _travel_clarify_response(session: ChatSession, text: str = "",
+                             occasion: str = "旅游") -> dict:
+    """出行场景缺目的地时反问；出差/旅游共用等待态，但问法按场合区分。"""
     days = _extract_travel_days(text)
     _set_constraint(session, "travel_pending", True)
     _set_constraint(session, "travel_days", days)
-    question = "你要去哪个城市玩？告诉我城市名（比如 厦门、北京），我按当地未来几天的天气给你搭配。"
+    _set_constraint(session, "waiting_slots", ["destination"])
+    _set_constraint(session, "destination_pending", True)
+    _set_constraint(session, "destination_confirmed", False)
+    if _is_business_trip(occasion):
+        question = ("你要去哪里出差呀？告诉我城市名（比如 北京、上海），我按当地天气给你搭配；"
+                    "如果就在本地，直接说「本地出差」。")
+    else:
+        question = "你要去哪个城市玩？告诉我城市名（比如 厦门、北京），我按当地未来几天的天气给你搭配。"
     return {
         "message_id": utils.gen_id("m"),
         "role": "agent",
@@ -419,6 +468,7 @@ def _travel_clarify_response(session: ChatSession, text: str = "") -> dict:
         "clarify": {
             "missing": ["destination"],
             "question": question,
+            "slots": ["destination"],
             "options": {"cities": ["厦门", "北京", "上海", "成都", "哈尔滨", "昆明", "三亚", "西安"]},
         },
     }
@@ -427,18 +477,66 @@ def _travel_clarify_response(session: ChatSession, text: str = "") -> dict:
 # ---------- 2.2b 氛围澄清 ----------
 def _set_constraint(session: ChatSession, key: str, value) -> None:
     """写会话约束。JSON 字段无 MutableDict，原地改 dict 不会触发 SQLAlchemy
-    变更跟踪、commit 会静默丢字段（vibe_pending 曾因此写不进 DB，导致澄清
-    回收失效、死循环）。统一「读副本 → 改 → 整体赋值」规避。
+    变更跟踪、commit 会静默丢字段（vibe_pending / travel_pending 都因此丢失，
+    导致澄清回收失效、旅游死循环）。
+
+    两道保险：① 读副本 → 改 → 整体赋值；② flag_modified 显式标脏，避免
+    别处先原地改过同一个 dict（原始值快照被污染）时仍判断不出变化。
     """
     d = dict(session.constraints or {})
     d[key] = value
     session.constraints = d
+    flag_modified(session, "constraints")
 
 
 def _pop_constraint(session: ChatSession, key: str) -> None:
     d = dict(session.constraints or {})
     d.pop(key, None)
     session.constraints = d
+    flag_modified(session, "constraints")
+
+
+def _climate_snapshot(weather: dict | None, city: str = "") -> dict | None:
+    """把天气回包压成气候快照（灰度关闭时恒为 None，不写入会话）。
+
+    老前端的 payload 只有温度；湿度/风速/体感从后端同城天气缓存补齐，
+    缓存没有再用城市纬度兜底。全程不打外网，避免为补参数拖慢推荐。
+    """
+    if not climate.CLIMATE_MODIFIER:
+        return None
+    city = str(city or "").strip()
+    if not city:
+        return None
+    data = dict(weather) if isinstance(weather, dict) else {}
+    cached = cached_weather(city) or {}
+    for key in ("humidity", "wind_kmh", "apparent_temp", "latitude"):
+        if data.get(key) is None and cached.get(key) is not None:
+            data[key] = cached[key]
+    coords = _CITY_COORDS.get(city)
+    latitude = data.get("latitude")
+    if latitude is None and coords:
+        latitude = coords[0]
+    snap = climate.snapshot_from_weather(data, city=city, latitude=latitude)
+    # 空 delta 也要保留快照：纬度本身就是气候输入（哈尔滨 -20℃ 靠它触发告警）。
+    return snap
+
+
+def _remember_climate(session: ChatSession, weather: dict | None, city: str = "") -> None:
+    """气候快照随会话落库；无有效天气时不写，保持旧会话结构不变。"""
+    snap = _climate_snapshot(weather, city or session.weather_city)
+    if snap is not None:
+        _set_constraint(session, "climate", snap)
+
+
+def _append_shown_outfits(session: ChatSession, outfit_ids: list[str]) -> None:
+    """记录已展示方案。同 constraints：JSON 列表原地 extend 会污染原始值快照，
+    再整体赋回去重列表时 SQLAlchemy 可能判定相等、更新静默丢失（实测 shown
+    一直停在 ['o1']）。统一「复制 → 追加 → 去重 → 整体赋值 → 显式标脏」。
+    """
+    shown = list(session.shown_outfit_ids or [])
+    shown.extend(outfit_ids)
+    session.shown_outfit_ids = list(dict.fromkeys(shown))
+    flag_modified(session, "shown_outfit_ids")
 
 
 # 用户给了「温柔/柔和」这类跨维度氛围词，无法确定他是要颜色浅、材质柔还是换款式，
@@ -1714,6 +1812,7 @@ def _build_recommend_ctx(session: ChatSession, user: User, item_dicts: list[dict
         weather_temp_max=getattr(session, "weather_temp_max", None),
         weather_rain=session.weather_rain,
         weather_rain_prob=getattr(session, "weather_rain_prob", None),
+        climate=(session.constraints or {}).get("climate"),
         temp_pref={"color": session.temp_pref_color, "style": session.temp_pref_style}
         if (session.temp_pref_color or session.temp_pref_style) else {},
         constraints=session.constraints or {},
@@ -1792,11 +1891,20 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         outfits = result.get("outfits", [])
         content = None
 
+    # 极端寒冷告警必须按「本轮结果」同步：有则覆盖，无则清掉旧状态。
+    # 否则用户从哈尔滨回杭州后，约束里残留的 alert 会让每轮文案前置
+    # 【保暖不足提醒】，API 的 climate_alert 也一直非空。
+    # 缓存命中时 result 为空字典，同样是「本轮无告警」，一律清理；
+    # 带告警的结果下面不写缓存，所以不会出现「命中缓存却漏掉警告」。
+    _alert_now = result.get("climate_alert") if isinstance(result, dict) else None
+    if _alert_now:
+        _set_constraint(session, "climate_alert", _alert_now)
+    elif "climate_alert" in (session.constraints or {}):
+        _pop_constraint(session, "climate_alert")
+
     # 更新会话：扣减剩余次数、记录已展示
     session.remaining_count = max(0, session.remaining_count - deduct)
-    shown = session.shown_outfit_ids or []
-    shown.extend([o["outfit_id"] for o in outfits])
-    session.shown_outfit_ids = list(dict.fromkeys(shown))
+    _append_shown_outfits(session, [o["outfit_id"] for o in outfits])
 
     # 持久化方案快照：衣物后续修改/删除不影响历史回溯
     for o in outfits:
@@ -1888,11 +1996,20 @@ def _run_recommend(db: Session, request: Request, session: ChatSession, user: Us
         _label = _travel.get("departure_label") or ""
         if _label and _label not in content:
             content = f"这是按{_label}的天气给你搭的。\n\n" + content
+    # 极端寒冷：诚实播报衣橱能力上限，措辞只说「建议到当地补装备」，
+    # 温和天气（春秋差几度）绝不走这条分支，避免变成天天弹窗的推销员。
+    _alert = (session.constraints or {}).get("climate_alert")
+    if isinstance(_alert, dict) and _alert.get("message") and content:
+        _prefix = f"【保暖不足提醒】{_alert['message']}\n\n"
+        if _prefix not in content:
+            content = _prefix + content
     # 缓存必须写最终文案：LLM 失败时模板兜底在上方才生成，提前写会存进空 content。
     # 只有持有占位的计算者写缓存；无论成功失败都释放占位，别让并发方白等整个 lease。
     if _owner is not None:
         try:
-            if _cache_key and content and outfits:
+            # 带极端寒冷告警的结果不进缓存：缓存只存 (outfits, content)，
+            # 命中端拿不到 alert；不写缓存才能保证每轮都重算并同步告警状态。
+            if _cache_key and content and outfits and not _alert_now:
                 _home_cache_put(_cache_key, outfits, content)
         finally:
             recommend_cache.release(_cache_key, _owner)
@@ -1939,6 +2056,11 @@ def _resolve_weather(req_weather, user):
             self.temp_max = d.get("temp_max")
             self.temp_min = d.get("temp_min")
             self.rain_probability = d.get("rain_probability")
+            # 地域气候修正（灰度）：后端自取天气时把气候维度一并带给会话。
+            self.humidity = d.get("humidity")
+            self.wind_kmh = d.get("wind_kmh")
+            self.apparent_temp = d.get("apparent_temp")
+            self.latitude = d.get("latitude")
             self.source = d.get("source") or "open-meteo"
 
     return _W(data), "realtime"
@@ -2000,6 +2122,7 @@ def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> N
             if len(hit) >= 8:
                 session.weather_temp_min = hit[6]
                 session.weather_temp_max = hit[7]
+            _remember_climate(session, cached_weather(city), city)
             return
 
         # 缓存未命中：默认交给后台线程预热，本次沿用 session 已有天气值。
@@ -2021,6 +2144,7 @@ def _refresh_session_weather(db: Session, session: ChatSession, user: User) -> N
                     data.get("source") or "realtime",
                     session.weather_temp_min, session.weather_temp_max,
                 )
+                _remember_climate(session, data, city)
                 return
 
         with _WEATHER_PREFETCH_LOCK:
@@ -2082,10 +2206,13 @@ def warm_home_cache(user_id: str | None = None) -> dict:
         item_dicts = _items_to_dicts(items)
         profile, source = utils.recommendation_profile(
             user.profile_prefs or {}, user.styles or [], item_dicts)
-        # 构造与首页一致的伪 session（不落库）：scene=home、无临时偏好、shown 为空
+        # 构造与首页一致的伪 session（不落库）：scene=home、无临时偏好、shown 为空。
+        # 气候快照必须与 create_session 同源，否则首页缓存键对不上、预热白跑。
+        _warm_snap = _climate_snapshot(data, city)
         pseudo = SimpleNamespace(
             user_id=user.user_id,
-            constraints={"scene": "home"},
+            constraints=({"scene": "home", "climate": _warm_snap}
+                         if _warm_snap is not None else {"scene": "home"}),
             shown_outfit_ids=[],
             weather_temp=data.get("temp"),
             weather_temp_min=data.get("temp_min"),
@@ -2141,6 +2268,12 @@ def create_session(req: schemas.ChatSessionCreate, request: Request, db: Session
     _initial_constraints: dict = {}
     if (req.scene or "") == "home":
         _initial_constraints["scene"] = "home"
+    # 地域气候修正（灰度）：建会话即冻结气候快照，后续所有推荐读到同一份。
+    _weather_dict = (weather.model_dump() if hasattr(weather, "model_dump")
+                     else vars(weather) if weather is not None else None)
+    _snap = _climate_snapshot(_weather_dict, weather.city if weather else (user.city or ""))
+    if _snap is not None:
+        _initial_constraints["climate"] = _snap
     session = ChatSession(
         session_id=utils.gen_id("s"),
         user_id=req.user_id,
@@ -2871,6 +3004,7 @@ def _make_ctx(session, user) -> RecommendContext:
         weather_temp_max=getattr(session, "weather_temp_max", None),
         weather_rain=session.weather_rain,
         weather_rain_prob=getattr(session, "weather_rain_prob", None),
+        climate=(session.constraints or {}).get("climate"),
         temp_pref={"color": session.temp_pref_color, "style": session.temp_pref_style}
         if (session.temp_pref_color or session.temp_pref_style) else {},
         constraints=session.constraints or {},
@@ -2985,10 +3119,15 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         _missing = _pending.get("missing", []) if isinstance(_pending, dict) else []
         if _pending:
             _pop_constraint(session, "clarify_pending")
-        # 澄清选项里的「旅游」不能当普通场合用当前城市天气硬搭：
-        # 转旅游流程，按目的地未来天气推荐（下一步追问城市）。
+        # 澄清选项里的「旅游」是【场合答案】，先把场合落位，绝不能只转旅游、
+        # 把答案丢掉：否则下一轮补上城市转回 recommend 时 _clarify_needs 又判缺场合，
+        # 用户再点「旅游」又转 travel 问城市——问城市/问场合无限闭环（2026-12-03 实测）。
         if _pending and any(w in text_now for w in ("旅游", "旅行", "出游")):
-            action = "travel"
+            session.occasion = "旅游"
+            _set_constraint(session, "occasion_confirmed", True)
+            # 已经问到过目的地就直接出方案；只有还没城市时才转旅游追问。
+            _travel_done = bool((session.constraints or {}).get("travel"))
+            action = "recommend" if _travel_done else "travel"
         else:
             # 场合落位：只要用户还没确认过场合，本句里的场合词/自定义场景都写回 session，
             # 并打上 occasion_confirmed，之后不再重复反问。
@@ -3006,6 +3145,11 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
                              or _classify_intent(text_now) in ("free_text", "echo")):
                     session.occasion = _occ
                     _set_constraint(session, "occasion_confirmed", True)
+                    # 出差是异地出行场合：本句没带城市时，先挂待追问槽位，
+                    # 不能拿当前城市天气直接推荐（杭州→哈尔滨会严重误导）。
+                    if _is_business_trip(_occ) and not _extract_dest_city(text_now):
+                        _set_constraint(session, "destination_pending", True)
+                        _set_constraint(session, "destination_confirmed", False)
                     if action in ("free_text", "echo", "recommend", "weather"):
                         action = "recommend"
             if session.weather_temp is None or (_pending and "weather" in _missing):
@@ -3049,6 +3193,22 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         payload=payload,
     )
     db.add(msg)
+
+    # 出差目的地门禁（2026-12-03 业务漏洞）：出差默认是异地，不能用用户当前城市
+    # 天气直接出方案。澄清选项答「出差」或首句说「出差穿什么」但没给城市时，
+    # 统一落到 waiting_slots=['destination']，问到城市后再走既有 travel 天气链路。
+    # 本地出差在此直接收口，不进 travel，继续用本地天气。
+    _dest_state = session.constraints or {}
+    if (action in ("recommend", "free_text", "echo", "weather")
+            and _is_business_trip(session.occasion)
+            and not _dest_state.get("destination_confirmed")
+            and not _extract_dest_city(text_now)):
+        if _is_local_destination_answer(text_now, session, user):
+            _finish_local_destination(session, user)
+        else:
+            _resp = _travel_clarify_response(session, text_now, occasion="出差")
+            db.commit()
+            return ok(data=_resp)
 
     # 人设/呼唤：固定答案，不检索、不调 LLM、不走推荐流程。
     if action == "persona":
@@ -3099,6 +3259,13 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         payload = {**payload, "selection_advice": True}
         action = "knowledge"
 
+    # 本地出差兜底：答「就本地出差 / 不去外地 / 本地城市名」时不进 travel，
+    # 保持出差场合并用本地天气继续推荐；等待槽位在这里一次性清干净。
+    if (action == "travel" and _is_business_trip(session.occasion)
+            and _is_local_destination_answer(text_now, session, user)):
+        _finish_local_destination(session, user)
+        action = "recommend"
+
     # 旅游场景：目的地未来天气驱动推荐。
     # 用户去的是另一座城市，绝不能用当前城市的实时天气，也不用前端传来的天气。
     travel_info: dict | None = None
@@ -3111,7 +3278,8 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         _stages["dest_parse_ms"] = round((time.perf_counter() - _s) * 1000, 1)
         if not dest:
             # 与上面的澄清卡同理：先写 travel_pending，再提交，否则下一句补城市时收不到状态
-            _resp = _travel_clarify_response(session, text_now)
+            _resp = _travel_clarify_response(session, text_now,
+                                             occasion=session.occasion or "旅游")
             db.commit()
             return ok(data=_resp)
 
@@ -3155,6 +3323,8 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         summary["departure_label"] = (
             f"{_dw}（出发首日）" if days == 1 else f"{_dw}起 {days} 天")
         summary["departure_offset"] = offset
+        # 地域气候修正（灰度）：目的地体感/风速/纬度取代本地快照。
+        _remember_climate(session, summary, dest)
 
         # 用目的地代表温度覆盖会话天气（26℃ 法按体感均温计算）
         session.weather_city = summary["city"]
@@ -3166,14 +3336,27 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         session.weather_rain_prob = summary["rain_probability"]
         session.weather_source = ("travel-season-estimate" if summary.get("estimated")
                                   else "travel-forecast")
-        session.occasion = session.occasion or "旅游"
+        # 旅游/出差本身已经是场合：拿到目的地就落位并标记「用户确认过」，
+        # 否则转回 recommend 后 _clarify_needs 会再问「今天是什么场合」，
+        # 用户再点「旅游」又转 travel 问城市——闭环死循环（2026-12-03 实测）。
+        _occ_now = _match_occasion(text_now)
+        session.occasion = _occ_now or session.occasion or "旅游"
         travel_info = summary
-        # 清掉等待标记，记录旅游上下文供回复文案标注
-        constraints["travel_pending"] = False
-        constraints["travel_days"] = days
-        constraints["travel_departure_offset"] = offset
-        constraints["travel"] = summary
-        session.constraints = constraints
+        # 清掉等待标记，记录旅游上下文供回复文案标注。
+        # 必须逐个走 _set_constraint：session.constraints 是普通 dict，原地改会污染
+        # SQLAlchemy 的原始值快照，后面整体赋回同一个对象不会生成 UPDATE，
+        # travel_pending 会永远留在库里，后续任意提问都被强制拉回旅游流程。
+        _set_constraint(session, "travel_pending", False)
+        _set_constraint(session, "travel_days", days)
+        _set_constraint(session, "travel_departure_offset", offset)
+        _set_constraint(session, "travel", summary)
+        _set_constraint(session, "destination", dest)
+        _set_constraint(session, "destination_pending", False)
+        _set_constraint(session, "destination_confirmed", True)
+        _set_constraint(session, "destination_is_local", False)
+        _set_constraint(session, "occasion_confirmed", True)
+        _pop_constraint(session, "waiting_slots")
+        _pop_constraint(session, "clarify_pending")
         # LLM 文案只拿剩余时间；超时由 _run_recommend 内的模板回复兜底
         travel_llm_timeout = max(2.0, min(
             config.LLM_TIMEOUT, _TRAVEL_TOTAL_BUDGET - (time.perf_counter() - _t0)))
@@ -3204,6 +3387,7 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
             session.weather_rain = passed_w.get("rain") or "未知"
             session.weather_rain_prob = passed_w.get("rain_probability")
             session.weather_source = "realtime"
+            _remember_climate(session, passed_w, session.weather_city)
         else:
             _refresh_session_weather(db, session, user)
 
@@ -3795,6 +3979,9 @@ def send_message(session_id: str, req: schemas.ChatMessagePayload, request: Requ
         "content": agent_msg.content,
         "outfits": outfits,
         "remaining_count": session.remaining_count,
+        # 结构化信号：前端可据此展示「衣橱挡不住严寒」的提示条；
+        # 无告警时为 None，不影响前端契约。
+        "climate_alert": (session.constraints or {}).get("climate_alert"),
     })
 
 

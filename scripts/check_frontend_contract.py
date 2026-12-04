@@ -18,7 +18,7 @@ import json
 from collections import Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASELINE = os.path.join(ROOT, "docs", "frontend-contract", "index-anchors.json")
+BASELINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index-anchors.json")
 TARGET = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "frontend", "index.html")
 
 OK, BAD, WARN = [], [], []

@@ -26,6 +26,13 @@ sys.path.insert(0, str(ROOT))
 
 os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["ZHIPU_API_KEY"] = ""
+# 本门禁的合法性基线是 _enumerate()（不传 ctx、不展开叠穿），
+# 必须在 import app.agent.engine 之前锁定 ENGINE_LAYERING=0：
+# test_recommend_equivalence 虽也写死 0，但它在本脚本后面才 import，
+# 那时 engine 模块常量早已由 .env（现为 1）算好，导致低温场景多出
+# 「衬衫+针织衫」叠穿套，被基线误判非法（cold_travel.all_valid 红叉）。
+# 叠穿语义由 test_layering.py 单独验收，与本门禁互不干扰。
+os.environ["ENGINE_LAYERING"] = "0"
 os.environ.setdefault(
     "DATABASE_URL", "sqlite:///" + str(Path(tempfile_dir := os.environ.get("TMP", "/tmp")) / "core_bucket_quality.db"))
 

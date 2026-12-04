@@ -249,6 +249,11 @@ class WeatherInfo(BaseModel):
     rain: str = "未知"
     # 降雨概率（0-100），来自天气接口，用于判断是否需要避雨鞋履
     rain_probability: float | None = None
+    # 地域气候修正（灰度）：老前端可不传；后端会从同城天气缓存/城市纬度补齐。
+    humidity: float | None = None
+    wind_kmh: float | None = None
+    apparent_temp: float | None = None
+    latitude: float | None = None
     source: str = "mock"
 
 
